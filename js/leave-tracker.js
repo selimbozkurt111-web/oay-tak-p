@@ -8,7 +8,14 @@
  */
 
 window.LeaveTrackerModule = {
-  currentDate: new Date().toISOString().split('T')[0],
+  getLocalToday() {
+    return (window.Store && typeof window.Store.getTodayDate === 'function')
+      ? window.Store.getTodayDate()
+      : new Date().toLocaleDateString('en-CA');
+  },
+  currentDate: (window.Store && typeof window.Store.getTodayDate === 'function')
+    ? window.Store.getTodayDate()
+    : new Date().toLocaleDateString('en-CA'),
   baseExitTime: localStorage.getItem('yoklama_base_exit_time') || '13:00',
   selectedClasses: [], // Boş ise tüm sınıflar
   selectedHoca: 'ALL',
@@ -18,6 +25,7 @@ window.LeaveTrackerModule = {
   partialWaiverStudentId: null,
 
   init() {
+    this.syncExitTimeFromSettings();
     if (!this._hasPenaltyClearedListener) {
       this._hasPenaltyClearedListener = true;
       window.addEventListener('penalty-cleared-updated', () => {
@@ -28,26 +36,42 @@ window.LeaveTrackerModule = {
     this.renderView();
   },
 
+  syncExitTimeFromSettings() {
+    if (window.Store && typeof window.Store.getSettings === 'function') {
+      const s = window.Store.getSettings();
+      if (s && s.baseExitTime) {
+        this.baseExitTime = s.baseExitTime;
+        localStorage.setItem('yoklama_base_exit_time', s.baseExitTime);
+      }
+    }
+  },
+
   getWeekInfo() {
     return window.Store.getWeekRange(this.currentDate);
   },
 
   setThisWeek() {
-    this.currentDate = new Date().toISOString().split('T')[0];
+    this.currentDate = this.getLocalToday();
     this.renderView();
   },
 
   prevWeek() {
-    const d = new Date(this.currentDate);
+    const parts = (this.currentDate || this.getLocalToday()).split('-').map(Number);
+    const d = new Date(parts[0], parts[1] - 1, parts[2], 12, 0, 0);
     d.setDate(d.getDate() - 7);
-    this.currentDate = d.toISOString().split('T')[0];
+    this.currentDate = (window.Store && typeof window.Store.formatLocalDate === 'function')
+      ? window.Store.formatLocalDate(d)
+      : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     this.renderView();
   },
 
   nextWeek() {
-    const d = new Date(this.currentDate);
+    const parts = (this.currentDate || this.getLocalToday()).split('-').map(Number);
+    const d = new Date(parts[0], parts[1] - 1, parts[2], 12, 0, 0);
     d.setDate(d.getDate() + 7);
-    this.currentDate = d.toISOString().split('T')[0];
+    this.currentDate = (window.Store && typeof window.Store.formatLocalDate === 'function')
+      ? window.Store.formatLocalDate(d)
+      : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     this.renderView();
   },
 
@@ -61,9 +85,12 @@ window.LeaveTrackerModule = {
     if (!timeStr) return;
     this.baseExitTime = timeStr;
     localStorage.setItem('yoklama_base_exit_time', timeStr);
+    if (window.Store && typeof window.Store.saveSettings === 'function') {
+      window.Store.saveSettings({ baseExitTime: timeStr });
+    }
     this.renderView();
     if (window.App && window.App.showToast) {
-      window.App.showToast(`Standart izin çıkış saati ${timeStr} olarak güncellendi.`, 'info');
+      window.App.showToast(`Standart izin çıkış saati ${timeStr} olarak güncellendi ve tüm cihazlara eşitlendi.`, 'info');
     }
   },
 
@@ -100,36 +127,12 @@ window.LeaveTrackerModule = {
     }
     const weekInfo = this.getWeekInfo();
     const weekKey = `week_${weekInfo.startDate}`;
-    const batch = window.Store.getLeaveBatchReport(weekInfo.dates, this.selectedClasses, this.baseExitTime, weekKey);
-    const gateStatus = window.Store.getGateCheckouts(weekKey);
-    let displayedReports = batch.studentReports;
-    if (this.selectedHoca && this.selectedHoca !== 'ALL') {
-      displayedReports = displayedReports.filter(r => (r.student.dahiliHoca || '').trim() === this.selectedHoca);
-    }
+    const filteredStudents = this.getFilteredStudents();
+    const batch = window.Store.getLeaveReportBatch(filteredStudents, weekInfo.dates, this.baseExitTime);
+    const gateStatus = window.Store.getGateCheckoutStatus(weekKey);
+    let displayedReports = batch.reports || [];
     if (this.filterOnlyDelayed) {
-      displayedReports = displayedReports.filter(r => r.report.rawPenaltyMinutes > 0);
-    }
-    if (this.searchQuery) {
-      const q = this.searchQuery;
-      displayedReports = displayedReports.filter(r => {
-        const s = r.student;
-        if (!s) return false;
-        if (window.Store && typeof window.Store.matchesSearch === 'function') {
-          return (
-            window.Store.matchesSearch(s.firstName, q) ||
-            window.Store.matchesSearch(s.lastName, q) ||
-            window.Store.matchesSearch((s.firstName || '') + ' ' + (s.lastName || ''), q) ||
-            window.Store.matchesSearch(s.studentNo, q) ||
-            window.Store.matchesSearch(s.className, q)
-          );
-        }
-        const qLower = q.toLowerCase();
-        return (
-          (s.firstName && s.firstName.toLowerCase().includes(qLower)) ||
-          (s.lastName && s.lastName.toLowerCase().includes(qLower)) ||
-          (s.studentNo && String(s.studentNo).includes(qLower))
-        );
-      });
+      displayedReports = displayedReports.filter(r => r.report && r.report.rawPenaltyMinutes > 0);
     }
     tbody.innerHTML = this.renderTableRowsHtml(displayedReports, gateStatus);
     const badge = document.getElementById('leave-tracker-count-badge');
@@ -304,11 +307,22 @@ window.LeaveTrackerModule = {
       );
     }
 
-    // İsim Arama Filtresi
+    // İsim Arama Filtresi (Türkçe karakter uyumlu)
     if (this.searchQuery) {
+      const q = this.searchQuery;
       students = students.filter(s => {
+        if (!s) return false;
+        if (window.Store && typeof window.Store.matchesSearch === 'function') {
+          return (
+            window.Store.matchesSearch(s.firstName, q) ||
+            window.Store.matchesSearch(s.lastName, q) ||
+            window.Store.matchesSearch(`${s.firstName || ''} ${s.lastName || ''}`, q) ||
+            window.Store.matchesSearch(s.studentNo, q) ||
+            window.Store.matchesSearch(s.className, q)
+          );
+        }
         const full = `${s.firstName} ${s.lastName} ${s.studentNo} ${s.className}`.toLowerCase();
-        return full.includes(this.searchQuery);
+        return full.includes(q.toLowerCase());
       });
     }
 
@@ -316,6 +330,7 @@ window.LeaveTrackerModule = {
   },
 
   renderView() {
+    this.syncExitTimeFromSettings();
     const container = document.getElementById('leave-tracker-container');
     if (!container) return;
 

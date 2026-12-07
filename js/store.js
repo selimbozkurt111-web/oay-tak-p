@@ -200,34 +200,13 @@ class DataStore {
     } catch (e) {}
 
     if (!localStorage.getItem(STORAGE_KEYS.ACADEMIC_SCORES)) {
-      const today = new Date().toISOString().split('T')[0];
-      const sampleScores = [
-        { id: 'acad_std_502_t', studentId: 'std_502', date: today, subject: 'Türkçe', score: 95, note: 'Paragraf ve okuma anlama çok iyi.', updatedAt: new Date().toISOString() },
-        { id: 'acad_std_502_m', studentId: 'std_502', date: today, subject: 'Matematik', score: 90, note: 'Problem çözme becerisi yüksek.', updatedAt: new Date().toISOString() },
-        { id: 'acad_std_503_m', studentId: 'std_503', date: today, subject: 'Matematik', score: 85, note: 'Gayretli ve dikkatli.', updatedAt: new Date().toISOString() },
-        { id: 'acad_std_504_f', studentId: 'std_504', date: today, subject: 'Fen Bilimleri', score: 100, note: 'Mükemmel katılım.', updatedAt: new Date().toISOString() }
-      ];
-      localStorage.setItem(STORAGE_KEYS.ACADEMIC_SCORES, JSON.stringify(sampleScores));
+      localStorage.setItem(STORAGE_KEYS.ACADEMIC_SCORES, JSON.stringify([]));
     }
     if (!localStorage.getItem(STORAGE_KEYS.DUTIES)) {
-      const today = new Date().toISOString().split('T')[0];
-      const initialDuties = {
-        [today]: {
-          date: today,
-          yemekciler: ['ARDA YUSUF SAYGI (5-A)', 'ASİL MİRAÇ SOYLU (5-A)', 'ÖMER SAAT (5-A)'],
-          muezzin: 'EMİRHAN ENES ÖZTÜRK (7-A)',
-          note: 'Mutfak ve sofra intizamına dikkat edelim.',
-          updatedAt: new Date().toISOString()
-        },
-        date: today,
-        yemekciler: ['ARDA YUSUF SAYGI (5-A)', 'ASİL MİRAÇ SOYLU (5-A)', 'ÖMER SAAT (5-A)'],
-        muezzin: 'EMİRHAN ENES ÖZTÜRK (7-A)',
-        note: 'Mutfak ve sofra intizamına dikkat edelim.'
-      };
-      localStorage.setItem(STORAGE_KEYS.DUTIES, JSON.stringify(initialDuties));
+      localStorage.setItem(STORAGE_KEYS.DUTIES, JSON.stringify({}));
     }
-    if (this.getAttendance().length === 0) {
-      this.seedDemoAttendance();
+    if (!localStorage.getItem(STORAGE_KEYS.ATTENDANCE)) {
+      localStorage.setItem(STORAGE_KEYS.ATTENDANCE, JSON.stringify([]));
     }
   }
 
@@ -847,7 +826,12 @@ class DataStore {
     }
   }
 
-  // Buluta Asenkron Arka Plan Gönderimi
+  // Firebase anahtar güvenliği (., #, $, [, ], / karakterlerini temizler)
+  makeSafeFirebaseKey(key) {
+    return (key || '').toString().replace(/[.#$\[\]\/]/g, '_');
+  }
+
+  // Buluta Asenkron Arka Plan Gönderimi (PUT)
   async syncToCloud(endpoint, data) {
     const baseUrl = this.getFirebaseUrl();
     if (!baseUrl) return false;
@@ -860,6 +844,23 @@ class DataStore {
       return res.ok;
     } catch (err) {
       console.warn(`[CloudSync] ${endpoint} gönderilemedi (çevrimdışı):`, err);
+      return false;
+    }
+  }
+
+  // Buluta Atomik Kısmi Güncelleme (PATCH - Farklı cihazlardaki eşzamanlı kayıtları birbirini ezmeden birleştirir)
+  async patchToCloud(endpoint, patchObj) {
+    const baseUrl = this.getFirebaseUrl();
+    if (!baseUrl) return false;
+    try {
+      const res = await fetch(`${baseUrl}/${endpoint}.json`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patchObj)
+      });
+      return res.ok;
+    } catch (err) {
+      console.warn(`[CloudSync PATCH] ${endpoint} gönderilemedi (çevrimdışı):`, err);
       return false;
     }
   }
@@ -879,6 +880,7 @@ class DataStore {
       performance: this.getPerformances(),
       academicScores: this.getAcademicScores(),
       testResults: this.getTestResults(),
+      mockExams: this.getMockExams(),
       gateCheckouts: this.getAllGateCheckouts(),
       penaltiesCleared: this.getAllClearedPenalties(),
       leaveReturns: this.getAllLeaveReturns(),
@@ -902,6 +904,7 @@ class DataStore {
       hadisler_updatedAt: (localStorage.getItem('yoklama_custom_hadisler_meta_v1') ? JSON.parse(localStorage.getItem('yoklama_custom_hadisler_meta_v1')).updatedAt : new Date().toISOString()),
       custom_student_nos: this.getCustomStudentNos(),
       quranTracker: this.getAllQuranRecords(),
+      quran_last_reset_time: localStorage.getItem('yoklama_quran_last_reset_time') || null,
       lastSyncedAt: new Date().toISOString()
     };
 
@@ -1261,7 +1264,9 @@ class DataStore {
           if (/^\d{4}-\d{2}-\d{2}$/.test(k)) {
             const cloudEntry = chosenDuties[k];
             const localEntry = localObj[k];
-            if (!localEntry || !localEntry.updatedAt || (cloudEntry && cloudEntry.updatedAt && new Date(cloudEntry.updatedAt) >= new Date(localEntry.updatedAt))) {
+            const cTime = cloudEntry && cloudEntry.updatedAt ? new Date(cloudEntry.updatedAt).getTime() : 0;
+            const lTime = localEntry && localEntry.updatedAt ? new Date(localEntry.updatedAt).getTime() : 0;
+            if (!localEntry || !localEntry.updatedAt || cTime >= lTime) {
               merged[k] = cloudEntry;
             }
           } else {
@@ -1269,12 +1274,12 @@ class DataStore {
           }
         });
 
-        const todayStr = new Date().toISOString().split('T')[0];
+        const todayStr = this.getTodayDate();
         if (merged[todayStr]) {
           merged.date = todayStr;
-          merged.yemekciler = merged[todayStr].yemekciler || [];
-          merged.muezzin = merged[todayStr].muezzin || '';
-          merged.note = merged[todayStr].note || '';
+          merged.yemekciler = merged[todayStr].isDeleted ? [] : (merged[todayStr].yemekciler || []);
+          merged.muezzin = merged[todayStr].isDeleted ? '' : (merged[todayStr].muezzin || '');
+          merged.note = merged[todayStr].isDeleted ? '' : (merged[todayStr].note || '');
         }
 
         localStorage.setItem(STORAGE_KEYS.DUTIES, JSON.stringify(merged));
@@ -1314,7 +1319,17 @@ class DataStore {
       }
     }
 
-    // 13. Kur'an-ı Kerim & Hatim Takibi (Akıllı ve güvenli birleştirme: Gerçek veri default veriyi her zaman ezer!)
+    // 13. Kur'an-ı Kerim Sıfırlama Zaman Damgası Senkronizasyonu
+    if (cloudData.quran_last_reset_time) {
+      const cReset = new Date(cloudData.quran_last_reset_time).getTime() || 0;
+      const lResetRaw = localStorage.getItem('yoklama_quran_last_reset_time');
+      const lReset = lResetRaw ? (new Date(lResetRaw).getTime() || 0) : 0;
+      if (cReset > lReset) {
+        localStorage.setItem('yoklama_quran_last_reset_time', cloudData.quran_last_reset_time);
+      }
+    }
+
+    // 13b. Kur'an-ı Kerim & Hatim Takibi (Akıllı ve güvenli birleştirme: Gerçek veri default veriyi her zaman ezer!)
     const cloudQuran = cloudData.quranTracker || cloudData.quran_tracker;
     if (cloudQuran && typeof cloudQuran === 'object') {
       const localQuran = this.getAllQuranRecords();
@@ -1324,6 +1339,8 @@ class DataStore {
       currentStudents.forEach(s => { if (s && s.id) studentMap[s.id] = s; });
 
       let localHasHigherData = false;
+      const lastResetTime = localStorage.getItem('yoklama_quran_last_reset_time');
+      const resetTimestamp = lastResetTime ? (new Date(lastResetTime).getTime() || 0) : 0;
 
       Object.keys(cloudQuran).forEach(stId => {
         const cloudRec = cloudQuran[stId];
@@ -1332,11 +1349,11 @@ class DataStore {
 
         const cloudTime = cloudRec.updatedAt ? new Date(cloudRec.updatedAt).getTime() : 0;
         const localTime = localRec && localRec.updatedAt ? new Date(localRec.updatedAt).getTime() : 0;
-        const lastResetTime = localStorage.getItem('yoklama_quran_last_reset_time');
-        const resetTimestamp = lastResetTime ? new Date(lastResetTime).getTime() : 0;
 
-        // Sıfırlama Kalkanı: Yerel kayıt sıfırlama anından sonraysa ve bulut eski kalmışsa bulut verisi alınmaz
-        if (resetTimestamp > 0 && cloudTime < resetTimestamp && localTime >= resetTimestamp) {
+        // Sıfırlama Kalkanı: Bulut sıfırlama anından sonraysa ve yerel eski kalmışsa bulut verisini al
+        if (resetTimestamp > 0 && localTime < resetTimestamp && cloudTime >= resetTimestamp) {
+          mergedQuran[stId] = { ...cloudRec };
+        } else if (resetTimestamp > 0 && cloudTime < resetTimestamp && localTime >= resetTimestamp) {
           localHasHigherData = true;
         } else if (cloudTime > localTime) {
           mergedQuran[stId] = { ...cloudRec };
@@ -1392,20 +1409,35 @@ class DataStore {
     window.dispatchEvent(new CustomEvent('cloud-sync-done', { detail: cloudData }));
   }
 
-  // Gerçek Zamanlı (Realtime SSE) Bulut Dinleyicisi - Anında Değişim
+  // Gerçek Zamanlı (Realtime SSE) Bulut Dinleyicisi - Anında Değişim & Otomatik Yeniden Bağlanma
   initRealtimeListener() {
     const baseUrl = this.getFirebaseUrl();
     if (!baseUrl || typeof EventSource === 'undefined') return;
+
+    if (this._sseReconnectTimer) {
+      clearTimeout(this._sseReconnectTimer);
+      this._sseReconnectTimer = null;
+    }
 
     if (this._eventSource) {
       try { this._eventSource.close(); } catch (e) {}
       this._eventSource = null;
     }
 
+    if (!this._onlineReconnectBound && typeof window !== 'undefined') {
+      this._onlineReconnectBound = true;
+      window.addEventListener('online', () => {
+        if (!this._eventSource || this._eventSource.readyState === EventSource.CLOSED) {
+          this.initRealtimeListener();
+        }
+        this.syncFromCloud();
+      });
+    }
+
     try {
       this._eventSource = new EventSource(`${baseUrl}/kurs_data.json`);
 
-      this._eventSource.addEventListener('put', (e) => {
+      const handleStreamEvent = (e) => {
         if (!e || !e.data) return;
         try {
           const parsed = JSON.parse(e.data);
@@ -1436,24 +1468,46 @@ class DataStore {
                 const localRaw = localStorage.getItem(STORAGE_KEYS.DUTIES);
                 let localObj = localRaw ? JSON.parse(localRaw) : {};
                 if (typeof localObj !== 'object' || localObj === null) localObj = {};
-                let merged;
+                const merged = { ...localObj };
                 if (path === 'dailyDuties' || path === 'daily_duties') {
-                  merged = { ...localObj, ...data };
+                  Object.keys(data).forEach(k => {
+                    if (/^\d{4}-\d{2}-\d{2}$/.test(k)) {
+                      const cEntry = data[k];
+                      const lEntry = localObj[k];
+                      const cTime = cEntry && cEntry.updatedAt ? new Date(cEntry.updatedAt).getTime() : 0;
+                      const lTime = lEntry && lEntry.updatedAt ? new Date(lEntry.updatedAt).getTime() : 0;
+                      if (!lEntry || !lEntry.updatedAt || cTime >= lTime) {
+                        merged[k] = cEntry;
+                      }
+                    } else {
+                      merged[k] = data[k];
+                    }
+                  });
                 } else {
                   const subKey = path.split('/')[1];
                   if (subKey) {
-                    localObj[subKey] = data;
-                    merged = localObj;
+                    merged[subKey] = data;
                   } else {
-                    merged = { ...localObj, ...data };
+                    Object.assign(merged, data);
                   }
+                }
+                const todayStr = this.getTodayDate();
+                if (merged[todayStr]) {
+                  merged.date = todayStr;
+                  merged.yemekciler = merged[todayStr].isDeleted ? [] : (merged[todayStr].yemekciler || []);
+                  merged.muezzin = merged[todayStr].isDeleted ? '' : (merged[todayStr].muezzin || '');
+                  merged.note = merged[todayStr].isDeleted ? '' : (merged[todayStr].note || '');
                 }
                 localStorage.setItem(STORAGE_KEYS.DUTIES, JSON.stringify(merged));
                 window.dispatchEvent(new CustomEvent('daily-duties-updated', { detail: merged }));
-              } catch (e) {
+              } catch (errD) {
                 localStorage.setItem(STORAGE_KEYS.DUTIES, JSON.stringify(data));
                 window.dispatchEvent(new CustomEvent('daily-duties-updated', { detail: data }));
               }
+            }
+          } else if (path === 'quran_last_reset_time') {
+            if (data) {
+              localStorage.setItem('yoklama_quran_last_reset_time', data);
             }
           } else if (path.startsWith('quranTracker')) {
             this.handleRealtimeQuranTracker(path, data);
@@ -1484,7 +1538,8 @@ class DataStore {
             if (data && typeof data === 'object') {
               const currentDeleted = this.getDeletedStudentIds();
               const merged = { ...currentDeleted, ...data };
-              this.saveDeletedStudentIds(merged);
+              // Sadece yerel hafızaya yaz (syncToCloud çağrılmaz, cihazlar arası ping-pong döngüsü oluşmaz)
+              localStorage.setItem(STORAGE_KEYS.DELETED_STUDENT_IDS, JSON.stringify(merged));
               const rawSt = localStorage.getItem(STORAGE_KEYS.STUDENTS);
               if (rawSt) {
                 try {
@@ -1494,16 +1549,17 @@ class DataStore {
                     if (purged.length !== list.length) {
                       localStorage.setItem(STORAGE_KEYS.STUDENTS, JSON.stringify(purged));
                       window.dispatchEvent(new CustomEvent('students-updated', { detail: purged }));
+                      window.dispatchEvent(new CustomEvent('cloud-sync-done', { detail: { students: purged } }));
                     }
                   }
                 } catch(e) {}
               }
             }
           } else if (path.startsWith('students')) {
-            // Eğer son 20 saniye içinde bu tarayıcı öğrenci kaydetti veya düzenlediyse, bu gelen SSE kendi yansımamızdır; es geç
+            // Eğer son 15 saniye içinde bu tarayıcı öğrenci kaydetti veya sildiyse, gelen SSE kendi yansımamızdır; es geç
             const timeSinceEdit = this._lastStudentEditTime ? (Date.now() - this._lastStudentEditTime) : 999999;
             const timeSincePush = this._lastStudentPushTime ? (Date.now() - this._lastStudentPushTime) : 999999;
-            if (timeSinceEdit < 20000 || timeSincePush < 20000) {
+            if (timeSinceEdit < 15000 || timeSincePush < 15000) {
               return;
             }
             if (data) {
@@ -1549,10 +1605,20 @@ class DataStore {
         } catch (err) {
           console.warn('[RealtimeSync] Ayrıştırma hatası:', err);
         }
-      });
+      };
+
+      this._eventSource.addEventListener('put', handleStreamEvent);
+      this._eventSource.addEventListener('patch', handleStreamEvent);
 
       this._eventSource.onerror = () => {
-        // SSE bağlantısı koptuğunda arka planda otomatik yeniden dener
+        if (this._eventSource && this._eventSource.readyState === EventSource.CLOSED) {
+          if (!this._sseReconnectTimer) {
+            this._sseReconnectTimer = setTimeout(() => {
+              this._sseReconnectTimer = null;
+              this.initRealtimeListener();
+            }, 5000);
+          }
+        }
       };
     } catch (err) {
       console.warn('[RealtimeSync] EventSource başlatılamadı:', err);
@@ -1565,7 +1631,10 @@ class DataStore {
       const toArray = (val) => {
         if (!val) return [];
         if (Array.isArray(val)) return val.filter(Boolean);
-        if (typeof val === 'object') return Object.values(val).filter(Boolean);
+        if (typeof val === 'object') {
+          if (val.studentId) return [val];
+          return Object.values(val).filter(v => v && typeof v === 'object' && v.studentId);
+        }
         return [];
       };
 
@@ -2410,121 +2479,6 @@ class DataStore {
     } catch (e) {}
   }
 
-  // --- Tekil Öğrenci Ekleme (Panelden veya Modalden) ---
-  addStudent(studentData) {
-    if (!studentData) return null;
-    const all = this.getAllStudents();
-    const sNo = (studentData.studentNo || '').toString().trim();
-    const id = studentData.id || ('std_' + (sNo ? sNo : Date.now()) + '_' + Math.random().toString(36).substr(2, 4));
-    const newStudent = {
-      id,
-      studentNo: sNo,
-      firstName: (studentData.firstName || '').toString().trim().toLocaleUpperCase('tr'),
-      lastName: (studentData.lastName || '').toString().trim().toLocaleUpperCase('tr'),
-      className: (studentData.className || '5-A').toString().trim(),
-      school: (studentData.school || '-').toString().trim(),
-      seviye: (studentData.seviye || 'Seviye 1').toString().trim(),
-      etutHocasi: (studentData.etutHocasi || '').toString().trim(),
-      dahiliHoca: (studentData.dahiliHoca || '').toString().trim(),
-      yatakhane: (studentData.yatakhane || '').toString().trim(),
-      fatherName: (studentData.fatherName || '').toString().trim(),
-      fatherPhone: (studentData.fatherPhone || studentData.parentPhone || '').toString().trim(),
-      parentPhone: (studentData.parentPhone || studentData.fatherPhone || '').toString().trim(),
-      motherName: (studentData.motherName || '').toString().trim(),
-      motherPhone: (studentData.motherPhone || '').toString().trim(),
-      password: (studentData.password || '123').toString().trim(),
-      familyCode: (studentData.familyCode || (studentData.lastName ? this.toAsciiUpper(studentData.lastName) + '2026' : 'AILE2026')).toString().trim().toUpperCase(),
-      isPassive: false,
-      status: 'active',
-      isCustomAdded: true,
-      updatedAt: new Date().toISOString()
-    };
-
-    this.saveCustomAddedStudentId(id);
-    if (sNo) {
-      this.setCustomStudentNo(id, sNo);
-    }
-    this.markStudentLocallyEdited(id, ['all']);
-
-    all.push(newStudent);
-    this.saveStudents(all);
-    return newStudent;
-  }
-
-  // --- Tekil Öğrenci Bilgilerini Güncelleme (Panelden veya Modalden) ---
-  updateStudent(studentId, patch) {
-    if (!studentId || !patch) return null;
-    const all = this.getAllStudents();
-    const idx = all.findIndex(s => s.id === studentId);
-    if (idx === -1) return null;
-
-    const current = all[idx];
-    const updated = { ...current };
-
-    if (patch.studentNo !== undefined) {
-      updated.studentNo = patch.studentNo.toString().trim();
-      this.setCustomStudentNo(studentId, updated.studentNo);
-    }
-    if (patch.firstName !== undefined) updated.firstName = patch.firstName.trim().toLocaleUpperCase('tr');
-    if (patch.lastName !== undefined) updated.lastName = patch.lastName.trim().toLocaleUpperCase('tr');
-    if (patch.className !== undefined) updated.className = patch.className.trim();
-    if (patch.school !== undefined) updated.school = patch.school.trim();
-    if (patch.seviye !== undefined) updated.seviye = patch.seviye.trim();
-    if (patch.etutHocasi !== undefined) updated.etutHocasi = patch.etutHocasi.trim();
-    if (patch.dahiliHoca !== undefined) updated.dahiliHoca = patch.dahiliHoca.trim();
-    if (patch.yatakhane !== undefined) updated.yatakhane = patch.yatakhane.trim();
-    if (patch.fatherName !== undefined) updated.fatherName = patch.fatherName.trim();
-    if (patch.fatherPhone !== undefined) {
-      updated.fatherPhone = patch.fatherPhone.trim();
-      updated.parentPhone = patch.fatherPhone.trim();
-    }
-    if (patch.parentPhone !== undefined) {
-      updated.parentPhone = patch.parentPhone.trim();
-      updated.fatherPhone = patch.parentPhone.trim();
-    }
-    if (patch.motherName !== undefined) updated.motherName = patch.motherName.trim();
-    if (patch.motherPhone !== undefined) updated.motherPhone = patch.motherPhone.trim();
-    if (patch.password !== undefined) updated.password = patch.password.trim() || '123';
-    if (patch.familyCode !== undefined) updated.familyCode = patch.familyCode.trim().toUpperCase();
-
-    updated.updatedAt = new Date().toISOString();
-    updated.isPassive = false;
-    updated.status = 'active';
-
-    this.markStudentLocallyEdited(studentId, Object.keys(patch));
-    all[idx] = updated;
-    this.saveStudents(all);
-    return updated;
-  }
-
-  // --- Tekil Öğrenciyi Kalıcı Olarak Silme ---
-  deleteStudent(studentId) {
-    if (!studentId) return false;
-    // 1. Silinenler haritasına ekle (Kalıcı silinme koruması)
-    const deletedMap = this.getDeletedStudentIds();
-    deletedMap[studentId] = {
-      isDeleted: true,
-      deletedAt: new Date().toISOString()
-    };
-    this.saveDeletedStudentIds(deletedMap);
-    if (this.isCloudEnabled()) {
-      this.syncToCloud('kurs_data/deleted_student_ids', deletedMap);
-    }
-
-    // 2. Öğrenci listesinden çıkar
-    const raw = localStorage.getItem(STORAGE_KEYS.STUDENTS);
-    let all = [];
-    if (raw) {
-      try { all = JSON.parse(raw); } catch(e){}
-    }
-    if (!Array.isArray(all) || all.length === 0) {
-      all = this.getAllStudents();
-    }
-    const filtered = all.filter(s => s && s.id && s.id !== studentId && !this.isStudentDeleted(s.id));
-    this.saveStudents(filtered);
-    return true;
-  }
-
   // ========================================================
   // --- ÖĞRENCİ VERİTABANI YEDEKLEME VE KURTARMA MOTORU ---
   // ========================================================
@@ -2977,7 +2931,6 @@ class DataStore {
         }
       }
       usedIds.add(studentId);
-      this.saveCustomAddedStudentId(studentId);
 
       // Mevcut veli telefonu veya şifresi varsa ve yeni veri hücresi boşsa, mevcut olanı koru
       const existingPhone = matchedExisting ? (matchedExisting.parentPhone || matchedExisting.fatherPhone || '') : (seedMatch ? (seedMatch.parentPhone || seedMatch.fatherPhone || '') : '');
@@ -3013,90 +2966,85 @@ class DataStore {
       };
     });
 
-    // Numara sicilini güncelle (Özel numaralar bulut senkronizasyonunda asla ezilmez)
+    // Yalnızca kullanıcı kendi cihazından açıkça dosya yüklediyse silinenleri yeniden etkinleştir;
+    // aksi halde silinmiş talebeleri koru
+    const deletedMap = this.getDeletedStudentIds();
+    let finalStudents = cleanedStudents;
+    if (syncSource === 'cihaz') {
+      let deletedChanged = false;
+      cleanedStudents.forEach(s => {
+        if (s && s.id && deletedMap[s.id]) {
+          delete deletedMap[s.id];
+          deletedChanged = true;
+        }
+      });
+      if (deletedChanged) {
+        this.saveDeletedStudentIds(deletedMap);
+      }
+    } else {
+      finalStudents = cleanedStudents.filter(s => s && s.id && !this.isStudentDeleted(s.id));
+    }
+
+    // Numara sicilini güncelle
     const customNos = this.getCustomStudentNos();
-    cleanedStudents.forEach(st => {
+    finalStudents.forEach(st => {
       if (st.id && st.studentNo) {
         customNos[st.id] = st.studentNo;
       }
     });
     this.saveCustomStudentNos(customNos);
 
-    // Silinenler haritasında yanlışlıkla kalan temel öğrencileri kesinlikle arındır
-    const deletedMap = this.getDeletedStudentIds();
-    let deletedChanged = false;
-    cleanedStudents.forEach(s => {
-      if (s && s.id && deletedMap[s.id]) {
-        delete deletedMap[s.id];
-        deletedChanged = true;
-      }
-    });
-    if (deletedChanged) {
-      this.saveDeletedStudentIds(deletedMap);
-      if (this.isCloudEnabled()) {
-        this.syncToCloud('kurs_data/deleted_student_ids', deletedMap);
-      }
-    }
-
-    // Bellekteki listeyi de senkron tut ve TAM 53 KİŞİLİK listeye oturt
-    const final53 = this.sanitizeToMaster53(cleanedStudents, true);
-    window.MANUEL_OGRENCI_LISTESI = final53;
-
-    // Eski yedek anahtarlarında kalmış olabilecek hayalet kayıtları da arındır
-    const staleBackupKeys = [
-      'yoklama_students_backup_pre_cloud_sync',
-      'yoklama_students_backup_v1',
-      'yoklama_students_backup_last',
-      'yoklama_students_backup_v2'
-    ];
-    staleBackupKeys.forEach(k => {
-      try { localStorage.setItem(k, JSON.stringify(final53)); } catch (e) {}
-    });
+    const dedupedList = this.deduplicateStudents(finalStudents, false);
+    window.MANUEL_OGRENCI_LISTESI = dedupedList;
 
     // Kaydet ve buluta gönder
-    this.saveStudents(final53);
-    if (this.isCloudEnabled()) {
-      this.syncToCloud('kurs_data/students', final53);
-    }
+    this.saveStudents(dedupedList);
 
     // Kur'an takibi ve dini ders gruplarını da Dahili Hoca ile derhal eşitle
     try {
       this.autoSyncDahiliHocalarAndQuran();
     } catch (e) {}
 
-    // Etkinlik bildir
-    window.dispatchEvent(new CustomEvent('students-updated', { detail: final53 }));
-
     const sourceLabel = syncSource === 'cihaz' ? 'Seçtiğiniz cihaz dosyasından' : (syncSource === 'ogrenciler.csv' ? 'Sistemdeki ogrenciler.csv dosyasından' : 'Güncel listeden');
     return {
       success: true,
-      count: final53.length,
+      count: dedupedList.length,
       source: syncSource,
-      message: `Tebrikler! ${sourceLabel} ${cleanedStudents.length} talebenin güncel bilgileri başarıyla sisteme aktarıldı ve eşitlendi.`
+      message: `Tebrikler! ${sourceLabel} ${dedupedList.length} talebenin güncel bilgileri başarıyla sisteme aktarıldı ve eşitlendi.`
     };
   }
 
   addStudent(student) {
+    if (!student) return null;
     // Eğer aynı ID daha önce silinmişler sicilindeyse, sicilden çıkar (yeniden kayda izin ver)
     if (student.id) {
       const deletedMap = this.getDeletedStudentIds();
       if (deletedMap[student.id]) {
         delete deletedMap[student.id];
         this.saveDeletedStudentIds(deletedMap);
-        if (this.isCloudEnabled()) {
-          this.syncToCloud('kurs_data/deleted_student_ids', deletedMap);
-        }
       }
     }
     const students = this.getAllStudents();
-    const newId = student.id || ('std_' + Date.now() + '_' + Math.floor(Math.random()*1000));
-    this.saveCustomAddedStudentId(newId);
+    const sNo = (student.studentNo || '').toString().trim();
+    const newId = student.id || ('std_' + (sNo ? sNo + '_' : '') + Date.now() + '_' + Math.floor(Math.random() * 1000));
+    const phone = (student.parentPhone || student.fatherPhone || '').toString().trim();
     const newStudent = {
       ...student,
       id: newId,
+      studentNo: sNo,
+      firstName: (student.firstName || '').toString().trim().toLocaleUpperCase('tr'),
+      lastName: (student.lastName || '').toString().trim().toLocaleUpperCase('tr'),
+      className: (student.className || '5-A').toString().trim(),
+      school: (student.school || '-').toString().trim(),
+      seviye: (student.seviye || 'Seviye 1').toString().trim(),
+      etutHocasi: (student.etutHocasi || '').toString().trim(),
+      dahiliHoca: (student.dahiliHoca || '').toString().trim(),
+      yatakhane: (student.yatakhane || '').toString().trim(),
+      fatherPhone: phone,
+      parentPhone: phone,
       isCustomAdded: true,
-      password: student.password || '123',
-      familyCode: (student.familyCode || (student.lastName ? student.lastName + '2026' : 'AILE2026')).trim().toUpperCase(),
+      password: (student.password || '123').toString().trim(),
+      familyCode: (student.familyCode || (student.lastName ? this.toAsciiUpper(student.lastName) + '2026' : 'AILE2026')).trim().toUpperCase(),
       isPassive: false,
       status: 'active',
       updatedAt: new Date().toISOString()
@@ -3113,18 +3061,26 @@ class DataStore {
   }
 
   updateStudent(id, updatedData) {
+    if (!id || !updatedData) return null;
     const students = this.getAllStudents();
     const index = students.findIndex(s => s.id === id);
     if (index !== -1) {
+      const prevClass = (students[index].className || '').trim().toUpperCase();
       if (updatedData.studentNo !== undefined) {
         this.setCustomStudentNo(id, updatedData.studentNo);
       }
       this.markStudentLocallyEdited(id, Object.keys(updatedData));
       this._lastStudentEditTime = Date.now();
 
+      const mergedPhone = (updatedData.parentPhone !== undefined)
+        ? updatedData.parentPhone.toString().trim()
+        : ((updatedData.fatherPhone !== undefined) ? updatedData.fatherPhone.toString().trim() : (students[index].parentPhone || students[index].fatherPhone || ''));
+
       students[index] = {
         ...students[index],
         ...updatedData,
+        fatherPhone: mergedPhone,
+        parentPhone: mergedPhone,
         isPassive: false,
         status: 'active',
         familyCode: ((updatedData.familyCode !== undefined ? updatedData.familyCode : students[index].familyCode) || '').trim().toUpperCase(),
@@ -3144,9 +3100,8 @@ class DataStore {
           '8-B': 'TUNAHAN TAŞKIN'
         };
         const newClass = (updatedData.className || '').trim().toUpperCase();
-        const oldClass = (students[index].className || '').trim().toUpperCase();
-        if (newClass && CLASS_TEACHER_DEFAULTS[newClass]) {
-          const oldExpected = CLASS_TEACHER_DEFAULTS[oldClass];
+        if (newClass && newClass !== prevClass && CLASS_TEACHER_DEFAULTS[newClass]) {
+          const oldExpected = CLASS_TEACHER_DEFAULTS[prevClass];
           const curEtut = (students[index].etutHocasi || '').trim().toUpperCase();
           if (!curEtut || (oldExpected && curEtut.includes(oldExpected.split(' ')[0]))) {
             students[index].etutHocasi = CLASS_TEACHER_DEFAULTS[newClass];
@@ -3226,8 +3181,18 @@ class DataStore {
 
       // 4. İzin kapı çıkışlarını temizle
       const checkouts = this.getAllGateCheckouts();
-      if (checkouts[studentId]) {
+      let checkoutChanged = false;
+      Object.keys(checkouts).forEach(wk => {
+        if (checkouts[wk] && typeof checkouts[wk] === 'object' && checkouts[wk][studentId] !== undefined) {
+          delete checkouts[wk][studentId];
+          checkoutChanged = true;
+        }
+      });
+      if (checkouts[studentId] !== undefined) {
         delete checkouts[studentId];
+        checkoutChanged = true;
+      }
+      if (checkoutChanged) {
         localStorage.setItem(STORAGE_KEYS.LEAVE_CHECKOUT, JSON.stringify(checkouts));
         if (this.isCloudEnabled()) {
           this.syncToCloud('kurs_data/gateCheckouts', checkouts);
@@ -3256,6 +3221,21 @@ class DataStore {
       if (this.isCloudEnabled()) {
         this.syncToCloud('kurs_data/bonusPoints', bonus);
       }
+
+      // 7. Kur'an takip kaydını temizle (TV Panosu toplamlarını şişirmesin)
+      const quranRaw = localStorage.getItem(STORAGE_KEYS.QURAN_TRACKER);
+      if (quranRaw) {
+        const quranAll = JSON.parse(quranRaw);
+        if (quranAll && quranAll[studentId]) {
+          delete quranAll[studentId];
+          localStorage.setItem(STORAGE_KEYS.QURAN_TRACKER, JSON.stringify(quranAll));
+          try { localStorage.setItem('yoklama_quran_tracker_backup_v1', JSON.stringify(quranAll)); } catch (e) {}
+          if (this.isCloudEnabled()) {
+            this.syncToCloud(`kurs_data/quranTracker/${studentId}`, null);
+          }
+          window.dispatchEvent(new CustomEvent('quran-tracker-updated', { detail: quranAll }));
+        }
+      }
     } catch (e) {
       console.warn('[cleanupStudentRecords] Hata:', e);
     }
@@ -3263,8 +3243,10 @@ class DataStore {
 
   // Öğrenciyi Kalıcı Olarak Silme (Tombstone + Bulut + Yerel Sicil)
   deleteStudent(id) {
-    if (!id) return;
+    if (!id) return false;
     const nowIso = new Date().toISOString();
+    this._lastStudentEditTime = Date.now();
+    this._lastStudentPushTime = Date.now();
 
     // 1. Silinenler Sicili'ne (Tombstone) kaydet
     const deletedMap = this.getDeletedStudentIds();
@@ -3281,29 +3263,28 @@ class DataStore {
       }
     } catch (e) {}
 
-    const cleanStudents = rawStudents.filter(s => s && s.id !== id && (!deletedMap[s.id] || !deletedMap[s.id].isDeleted));
+    const cleanStudents = rawStudents.filter(s => s && s.id && s.id !== id && (!deletedMap[s.id] || !deletedMap[s.id].isDeleted));
     localStorage.setItem(STORAGE_KEYS.STUDENTS, JSON.stringify(cleanStudents));
+    try {
+      localStorage.setItem('yoklama_students_backup_v1', JSON.stringify(cleanStudents));
+      localStorage.setItem('yoklama_students_backup_last', JSON.stringify(cleanStudents));
+    } catch (e) {}
 
     // 3. Bulut Veritabanı ile eşitle
     if (this.isCloudEnabled()) {
       this.syncToCloud('kurs_data/students', cleanStudents);
       this.syncToCloud('kurs_data/deleted_student_ids', deletedMap);
-
-      const baseUrl = this.getFirebaseUrl();
-      if (baseUrl) {
-        try {
-          fetch(`${baseUrl}/kurs_data/students/${id}.json`, { method: 'DELETE' }).catch(() => {});
-        } catch (e) {}
-      }
     }
 
     // 4. Öğrenciye ait artık kayıtları temizle
     this.cleanupStudentRecords(id);
 
-    // 5. Global event bildir (Açık ekranların anında haberdar olması için)
+    // 5. Global event bildir (Açık ekranların ve TV panosunun anında haberdar olması için)
     try {
       window.dispatchEvent(new CustomEvent('student-deleted', { detail: { studentId: id } }));
+      window.dispatchEvent(new CustomEvent('students-updated', { detail: cleanStudents }));
     } catch (e) {}
+    return true;
   }
 
   // Pasife alma özelliği tamamen kaldırıldı (Talebeler her zaman %100 aktiftir)
@@ -3443,7 +3424,7 @@ class DataStore {
 
   // Bugünün yatak yoklaması yapıldı mı kontrolü
   isYatakAttendanceDoneToday(dateStr = null) {
-    const today = dateStr || new Date().toISOString().split('T')[0];
+    const today = dateStr || this.getTodayDate();
     const records = this.getAttendanceByCategory(today, 'yatak', 'yatak');
     // En az 1 öğrencinin yatak yoklaması girildiyse kontrol yapılmış sayılır
     return records && records.length > 0;
@@ -3466,7 +3447,7 @@ class DataStore {
       const s = (window.App && window.App.currentSession) ||
         JSON.parse(sessionStorage.getItem('yoklama_active_session') || localStorage.getItem('yoklama_active_session') || '{}');
       if (!s) return false;
-      return s.role === 'superadmin' || s.staffId === 'admin_root' || s.canManageStaff === true;
+      return s.role === 'superadmin' || s.staffId === 'admin_root' || s.canManageStaff === true || s.canEditSettings === true;
     } catch {
       return false;
     }
@@ -3563,7 +3544,7 @@ class DataStore {
 
   // Günün 5 Vakit Namaz Yoklama Durumu Özeti (Yönetici & Eğitmen Denetimi - Yoklamayı Alan Hesap Bilgisi Dahil)
   getDailyPrayerAttendanceSummary(dateStr = null) {
-    const date = dateStr || new Date().toISOString().split('T')[0];
+    const date = dateStr || this.getTodayDate();
     const prayers = ['Sabah', 'Öğle', 'İkindi', 'Akşam', 'Yatsı'];
     const allAtt = this.getAttendance();
     const dayAtt = allAtt.filter(a => a.date === date && (a.category || 'namaz') === 'namaz');
@@ -3611,7 +3592,7 @@ class DataStore {
 
   // Belirli bir vakit için yoklama yapıldı mı kontrolü
   isPrayerAttendanceDone(dateStr, prayerTime) {
-    const date = dateStr || new Date().toISOString().split('T')[0];
+    const date = dateStr || this.getTodayDate();
     const pTime = prayerTime || 'Sabah';
     const recs = this.getAttendanceByCategory(date, 'namaz', pTime);
     return recs && recs.length > 0;
@@ -3644,22 +3625,25 @@ class DataStore {
       recordedBy: activeUser,
       recordedAt: new Date().toISOString()
     };
+    const finalRec = (idx !== -1) ? { ...all[idx], ...rec } : rec;
     if (idx !== -1) {
-      all[idx] = { ...all[idx], ...rec };
+      all[idx] = finalRec;
     } else {
-      all.push(rec);
+      all.push(finalRec);
     }
     localStorage.setItem(STORAGE_KEYS.ATTENDANCE, JSON.stringify(all));
     if (this.isCloudEnabled()) {
-      this.syncToCloud('kurs_data/attendance', all);
+      const safeKey = this.makeSafeFirebaseKey(finalRec.id);
+      this.patchToCloud('kurs_data/attendance', { [safeKey]: finalRec });
     }
-    return rec;
+    return finalRec;
   }
 
   saveAttendanceBatch(records, recordedBy = null) {
     const all = this.getAttendance();
     const activeUser = recordedBy || this.getCurrentUserName();
     const nowIso = new Date().toISOString();
+    const cloudPatch = {};
     records.forEach(newRec => {
       const cat = newRec.category || 'namaz';
       const sub = newRec.prayerTime || newRec.subKey || (cat === 'namaz' ? 'Sabah' : cat);
@@ -3678,25 +3662,32 @@ class DataStore {
         recordedBy: user,
         recordedAt: nowIso
       };
+      const finalRec = (idx !== -1) ? { ...all[idx], ...rec } : rec;
       if (idx !== -1) {
-        all[idx] = { ...all[idx], ...rec };
+        all[idx] = finalRec;
       } else {
-        all.push(rec);
+        all.push(finalRec);
       }
+      cloudPatch[this.makeSafeFirebaseKey(finalRec.id)] = finalRec;
     });
     localStorage.setItem(STORAGE_KEYS.ATTENDANCE, JSON.stringify(all));
-    if (this.isCloudEnabled()) {
-      this.syncToCloud('kurs_data/attendance', all);
+    if (this.isCloudEnabled() && Object.keys(cloudPatch).length > 0) {
+      this.patchToCloud('kurs_data/attendance', cloudPatch);
     }
+  }
+
+  // --- Yerel Tarih Biçimlendirme (Türkiye UTC+3 Kaymasını %100 Önler) ---
+  formatLocalDate(dateObj = new Date()) {
+    const d = (dateObj instanceof Date && !isNaN(dateObj)) ? dateObj : new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
   }
 
   // --- Namaz Haftalık & Aylık Raporlama & Haftanın Talebesi Dönemi ---
   getTodayDate() {
-    const now = new Date();
-    const y = now.getFullYear();
-    const m = String(now.getMonth() + 1).padStart(2, '0');
-    const d = String(now.getDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
+    return this.formatLocalDate(new Date());
   }
 
   getWeekRange(dateStr) {
@@ -4474,7 +4465,7 @@ class DataStore {
     const rawPenaltyMinutes = activeInfractions.reduce((sum, inf) => sum + (inf.effectivePenalty || 0), 0);
 
     // Kısmi veya Tam Telafi Affı Kontrolü
-    const weekStartDate = (Array.isArray(weekDates) && weekDates[0]) || new Date().toISOString().split('T')[0];
+    const weekStartDate = (Array.isArray(weekDates) && weekDates[0]) || this.getTodayDate();
     const weekKey = `week_${weekStartDate}`;
     const clearedInfo = (typeof this.getPenaltyClearedInfo === 'function')
       ? this.getPenaltyClearedInfo(weekKey, studentId)
@@ -4569,16 +4560,18 @@ class DataStore {
     };
   }
 
-  getPanoPenalizedStudents(dateStr = new Date().toISOString().split('T')[0]) {
+  getPanoPenalizedStudents(dateStr = null) {
     try {
-      const weekInfo = this.getWeekRange(dateStr);
+      const targetDate = dateStr || this.getTodayDate();
+      const weekInfo = this.getWeekRange(targetDate);
       const weekKey = `week_${weekInfo.startDate}`;
-      const baseExitTime = (window.LeaveTrackerModule && window.LeaveTrackerModule.baseExitTime) 
-        || localStorage.getItem('yoklama_base_exit_time') 
+      const settings = this.getSettings ? this.getSettings() : {};
+      const baseExitTime = settings.baseExitTime
+        || (window.LeaveTrackerModule && window.LeaveTrackerModule.baseExitTime)
+        || localStorage.getItem('yoklama_base_exit_time')
         || '13:00';
       const students = this.getStudents(false); // Sadece aktif öğrenciler
       const batch = this.getLeaveReportBatch(students, weekInfo.dates, baseExitTime);
-      const clearedMap = this.getClearedPenaltiesForWeek(weekKey);
 
       let clearedCount = 0;
       let partiallyClearedCount = 0;
@@ -4610,7 +4603,7 @@ class DataStore {
         weekInfo,
         baseExitTime,
         totalStudents: students.length,
-        onTimeCount: (batch.onTimeCount || 0) + clearedCount,
+        onTimeCount: batch.onTimeCount || 0,
         clearedCount,
         partiallyClearedCount,
         totalPenalizedCount: penalizedStudents.length,
@@ -5148,15 +5141,16 @@ class DataStore {
     }
   }
 
-  addBonusPoint(studentId, points, reason, hocaName = 'Eğitmen', date = new Date().toISOString().split('T')[0]) {
+  addBonusPoint(studentId, points, reason, hocaName = 'Eğitmen', date = null) {
     try {
+      const targetDate = date || this.getTodayDate();
       const all = this.getAllBonusPoints();
       const numPts = Number(points);
       const safePts = isNaN(numPts) ? 10 : numPts;
       const rec = {
         id: 'bonus_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7),
         studentId,
-        date,
+        date: targetDate,
         points: safePts,
         reason: reason || (safePts < 0 ? 'Kusur & İntizamsızlık' : 'Örnek Davranış & Gayret'),
         hocaName: hocaName || 'Eğitmen',
@@ -5646,14 +5640,20 @@ class DataStore {
   }
 
   exportBackup() {
+    let dailyDuties = {};
+    try {
+      const r = localStorage.getItem(STORAGE_KEYS.DUTIES);
+      if (r) dailyDuties = JSON.parse(r) || {};
+    } catch (e) {}
     return JSON.stringify({
-      version: '5.0',
+      version: '5.1',
       exportedAt: new Date().toISOString(),
       students: this.getAllStudents(),
       staff: this.getStaff(),
       attendance: this.getAttendance(),
       performance: this.getPerformances(),
       academicScores: this.getAcademicScores(),
+      testResults: this.getTestResults(),
       gateCheckouts: this.getAllGateCheckouts(),
       penaltiesCleared: this.getAllClearedPenalties(),
       leaveReturns: this.getAllLeaveReturns(),
@@ -5661,6 +5661,8 @@ class DataStore {
       customColumns: this.getCustomColumns(),
       passive_student_ids: this.getPassiveStudentIds(),
       deleted_student_ids: this.getDeletedStudentIds(),
+      dailyDuties,
+      hadisler: this.getCustomHadisler(),
       quranTracker: this.getAllQuranRecords(),
       mockExams: this.getMockExams(),
       settings: this.getSettings()
@@ -5714,8 +5716,8 @@ class DataStore {
   // --- GÜNÜN GÖREVLİLERİ (YEMEKÇİ & MÜEZZİN) ---
   // ========================================================
   getDailyDuties(targetDate, allowFallback = true) {
-    const today = targetDate || new Date().toISOString().split('T')[0];
-    const realToday = new Date().toISOString().split('T')[0];
+    const realToday = this.getTodayDate();
+    const today = targetDate || realToday;
     try {
       const data = localStorage.getItem(STORAGE_KEYS.DUTIES);
       if (data) {
@@ -5724,6 +5726,17 @@ class DataStore {
           // 1. Hedef tarihin doğrudan kaydı varsa (dolu veya temizlenmiş/boş fark etmeksizin)
           if (parsed[today] && typeof parsed[today] === 'object') {
             const entry = parsed[today];
+            if (entry.isDeleted === true) {
+              return {
+                date: today,
+                yemekciler: [],
+                muezzin: '',
+                note: '',
+                updatedAt: entry.updatedAt || null,
+                isToday: (today === realToday),
+                isLatestFallback: false
+              };
+            }
             return {
               date: today,
               yemekciler: Array.isArray(entry.yemekciler) ? entry.yemekciler : [],
@@ -5749,7 +5762,6 @@ class DataStore {
           }
 
           // 3. Sadece allowFallback=true ise ve hedef tarih bugün veya geçmiş ise en son kaydı bul
-          // Not: İleri bir tarih istendiğinde henüz nöbet yazılmamışsa geçmiş nöbet otomatik yapıştırılmaz (boş gösterilir)
           if (allowFallback && today <= realToday) {
             const dateKeys = Object.keys(parsed)
               .filter(k => /^\d{4}-\d{2}-\d{2}$/.test(k) && k <= today)
@@ -5757,7 +5769,7 @@ class DataStore {
               .reverse();
             for (const dKey of dateKeys) {
               const entry = parsed[dKey];
-              if (entry && ((Array.isArray(entry.yemekciler) && entry.yemekciler.length > 0) || entry.muezzin)) {
+              if (entry && !entry.isDeleted && ((Array.isArray(entry.yemekciler) && entry.yemekciler.length > 0) || entry.muezzin)) {
                 return {
                   date: dKey,
                   yemekciler: Array.isArray(entry.yemekciler) ? entry.yemekciler : [],
@@ -5799,19 +5811,6 @@ class DataStore {
     };
   }
 
-  isCurrentUserAdmin() {
-    try {
-      const saved = sessionStorage.getItem('yoklama_active_session') || localStorage.getItem('yoklama_active_session');
-      if (saved) {
-        const session = JSON.parse(saved);
-        if (session && (session.role === 'superadmin' || session.staffId === 'admin_root' || session.canEditSettings)) {
-          return true;
-        }
-      }
-    } catch (e) {}
-    return false;
-  }
-
   isAuthorizedForDuties() {
     try {
       const saved = sessionStorage.getItem('yoklama_active_session') || localStorage.getItem('yoklama_active_session');
@@ -5830,13 +5829,14 @@ class DataStore {
     if (!this.isAuthorizedForDuties()) {
       return { success: false, message: 'Günün görevlilerini veli hesabı ile düzenleyemezsiniz.' };
     }
-    const realToday = new Date().toISOString().split('T')[0];
+    const realToday = this.getTodayDate();
     const targetDate = (duties && duties.date) || realToday;
     const dutyData = {
       date: targetDate,
       yemekciler: Array.isArray(duties.yemekciler) ? duties.yemekciler : [],
       muezzin: duties.muezzin || '',
       note: duties.note || '',
+      isDeleted: false,
       updatedAt: new Date().toISOString()
     };
 
@@ -5874,13 +5874,22 @@ class DataStore {
     if (!this.isAuthorizedForDuties()) {
       return { success: false, message: 'Günün görevlilerini veli hesabı ile silemezsiniz.' };
     }
-    const realToday = new Date().toISOString().split('T')[0];
+    const realToday = this.getTodayDate();
     const date = targetDate || realToday;
+    const nowIso = new Date().toISOString();
     try {
       const raw = localStorage.getItem(STORAGE_KEYS.DUTIES);
       let storeObj = raw ? JSON.parse(raw) : {};
       if (storeObj && typeof storeObj === 'object') {
-        delete storeObj[date];
+        // Tombstone kaydı: Diğer cihazlar ve TV panosu silinmeyi updatedAt ile kesin algılar
+        storeObj[date] = {
+          date,
+          yemekciler: [],
+          muezzin: '',
+          note: '',
+          isDeleted: true,
+          updatedAt: nowIso
+        };
         if (date === realToday) {
           storeObj.yemekciler = [];
           storeObj.muezzin = '';
@@ -5903,13 +5912,13 @@ class DataStore {
   getUpcomingDailyDuties(daysCount = 7) {
     const list = [];
     const now = new Date();
-    const realToday = now.toISOString().split('T')[0];
+    const realToday = this.getTodayDate();
     const dayNames = ['Pazar', 'Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi'];
     const monthNames = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
 
     for (let i = 0; i < daysCount; i++) {
       const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
-      const iso = d.toISOString().split('T')[0];
+      const iso = this.formatLocalDate(d);
       const duties = this.getDailyDuties(iso, false);
       const dayLabel = i === 0 ? 'Bugün' : (i === 1 ? 'Yarın' : dayNames[d.getDay()]);
       const dateDisplay = `${d.getDate()} ${monthNames[d.getMonth()]}`;
@@ -6280,7 +6289,7 @@ class DataStore {
         : ((student.dahiliHoca || existing.diniGrup || 'Genel').trim());
       
       const nowIso = new Date().toISOString();
-      const todayStr = nowIso.split('T')[0];
+      const todayStr = this.getTodayDate();
 
       // Günlük okuma farkını geçmişe ekle
       const history = [...(existing.history || [])];

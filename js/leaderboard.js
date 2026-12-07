@@ -52,24 +52,30 @@ window.LeaderboardModule = {
   },
 
   prevPeriod() {
-    const d = new Date(this.targetDate);
+    const parts = (this.targetDate || this.getTodayStr()).split('-').map(Number);
+    const d = new Date(parts[0], parts[1] - 1, parts[2], 12, 0, 0);
     if (this.period === 'haftalik') {
       d.setDate(d.getDate() - 7);
     } else {
       d.setMonth(d.getMonth() - 1);
     }
-    this.targetDate = d.toISOString().split('T')[0];
+    this.targetDate = (window.Store && typeof window.Store.formatLocalDate === 'function')
+      ? window.Store.formatLocalDate(d)
+      : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     this.renderView();
   },
 
   nextPeriod() {
-    const d = new Date(this.targetDate);
+    const parts = (this.targetDate || this.getTodayStr()).split('-').map(Number);
+    const d = new Date(parts[0], parts[1] - 1, parts[2], 12, 0, 0);
     if (this.period === 'haftalik') {
       d.setDate(d.getDate() + 7);
     } else {
       d.setMonth(d.getMonth() + 1);
     }
-    this.targetDate = d.toISOString().split('T')[0];
+    this.targetDate = (window.Store && typeof window.Store.formatLocalDate === 'function')
+      ? window.Store.formatLocalDate(d)
+      : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     this.renderView();
   },
 
@@ -109,7 +115,9 @@ window.LeaderboardModule = {
 
     const points = parseInt(document.getElementById('bonus-pts-input').value, 10) || 10;
     const reason = document.getElementById('bonus-reason-input').value.trim() || 'Örnek Gayret & Ahlak';
-    const hocaName = window.App?.currentSession?.user?.fullName || 'Eğitmen';
+    const hocaName = (window.Store && typeof window.Store.getCurrentUserName === 'function')
+      ? window.Store.getCurrentUserName()
+      : (window.App?.currentSession?.name || window.App?.currentSession?.user?.fullName || 'Eğitmen');
     const date = this.targetDate;
 
     window.Store.addBonusPoint(this.bonusModalStudentId, points, reason, hocaName, date);

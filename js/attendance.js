@@ -8,7 +8,7 @@
 
 window.AttendanceModule = {
   currentCategory: 'namaz', // 'namaz', 'namaz_rapor', 'yatak', 'okul_donusu'
-  currentDate: new Date().toISOString().split('T')[0],
+  currentDate: (window.Store && typeof window.Store.getTodayDate === 'function') ? window.Store.getTodayDate() : new Date().toLocaleDateString('en-CA'),
   currentPrayer: 'Sabah',
   selectedClasses: [], // Boş ise 'Tüm Sınıflar'
   currentHoca: 'ALL',
@@ -19,7 +19,7 @@ window.AttendanceModule = {
 
   // Rapor Parametreleri
   reportPeriod: 'haftalik', // 'haftalik' | 'aylik'
-  reportDate: new Date().toISOString().split('T')[0],
+  reportDate: (window.Store && typeof window.Store.getTodayDate === 'function') ? window.Store.getTodayDate() : new Date().toLocaleDateString('en-CA'),
   reportModalStudentId: null,
 
   categories: [

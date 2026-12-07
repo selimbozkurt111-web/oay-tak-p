@@ -149,7 +149,14 @@ window.ParentPortal = {
     if (!container) return;
 
     const session = window.App.currentSession;
-    const students = session.students || [];
+    const rawStudents = session.students || [];
+    // Her zaman Store'daki en güncel öğrenci bilgilerini çek (yönetici sınıf/oda/hoca güncellediğinde anında yansır)
+    const students = rawStudents.map(s => {
+      if (s && s.id && window.Store && typeof window.Store.getStudentById === 'function') {
+        return window.Store.getStudentById(s.id) || s;
+      }
+      return s;
+    }).filter(Boolean);
     const currentStudent = students.find(s => s.id === this.activeStudentId) || students[0];
 
     if (!currentStudent) {
@@ -175,16 +182,19 @@ window.ParentPortal = {
       ? window.Store.getPrayerReportForStudent(currentStudent.id, reportRange.dates)
       : null;
 
+    const settings = window.Store.getSettings ? window.Store.getSettings() : {};
+    const todayStr = this.getTodayStr();
+
     // Hafta Sonu İzin Çıkış Raporu Hesabı (Bu Hafta)
-    const thisWeekRange = window.Store.getWeekRange(new Date().toISOString().split('T')[0]);
-    const baseExitTime = localStorage.getItem('yoklama_base_exit_time') || '13:00';
+    const thisWeekRange = window.Store.getWeekRange(todayStr);
+    const baseExitTime = settings.baseExitTime || localStorage.getItem('yoklama_base_exit_time') || '13:00';
     const leaveRep = window.Store.getLeaveReportForStudent
       ? window.Store.getLeaveReportForStudent(currentStudent.id, thisWeekRange.dates, baseExitTime)
       : null;
 
     // Haftalık Puan ve Liderlik Sıralaması
     const classLeaderboard = window.Store.getLeaderboard 
-      ? window.Store.getLeaderboard('haftalik', new Date().toISOString().split('T')[0], currentStudent.className) 
+      ? window.Store.getLeaderboard('haftalik', todayStr, currentStudent.className) 
       : null;
     const studentRankItem = classLeaderboard 
       ? classLeaderboard.ranking.find(r => r.student.id === currentStudent.id) 
@@ -194,7 +204,6 @@ window.ParentPortal = {
     const periodLabel = isWeekly 
       ? `Haftalık (${reportRange.startDate} – ${reportRange.endDate})`
       : `Aylık (${reportRange.startDate} – ${reportRange.endDate})`;
-    const settings = window.Store.getSettings ? window.Store.getSettings() : {};
 
     container.innerHTML = `
       <div class="max-w-6xl mx-auto space-y-6 animate-fade-in">
@@ -271,7 +280,7 @@ window.ParentPortal = {
           <div class="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-100">
             <div class="flex items-center gap-4">
               <div class="w-14 h-14 rounded-2xl bg-indigo-50 border-2 border-indigo-200 text-indigo-700 font-black text-xl flex items-center justify-center">
-                ${currentStudent.firstName[0]}${currentStudent.lastName[0]}
+                ${(currentStudent.firstName || '?')[0]}${(currentStudent.lastName || '')[0] || ''}
               </div>
               <div>
                 <h3 class="text-xl font-black text-slate-900">${currentStudent.firstName} ${currentStudent.lastName}</h3>

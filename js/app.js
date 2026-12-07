@@ -112,7 +112,7 @@ window.App = {
           if (isInputFocused || (typeof this.hasUnsavedDutyChanges === 'function' && this.hasUnsavedDutyChanges())) {
             return;
           }
-          const targetDate = this.selectedDutyDate || new Date().toISOString().split('T')[0];
+          const targetDate = this.selectedDutyDate || ((window.Store && window.Store.getTodayDate) ? window.Store.getTodayDate() : new Date().toLocaleDateString('en-CA'));
           const freshDuties = (window.Store && typeof window.Store.getDailyDuties === 'function')
             ? window.Store.getDailyDuties(targetDate, false)
             : { yemekciler: [], muezzin: '', note: '' };
@@ -140,7 +140,7 @@ window.App = {
         if (isInputFocused || (typeof this.hasUnsavedDutyChanges === 'function' && this.hasUnsavedDutyChanges())) {
           return;
         }
-        const targetDate = this.selectedDutyDate || new Date().toISOString().split('T')[0];
+        const targetDate = this.selectedDutyDate || ((window.Store && window.Store.getTodayDate) ? window.Store.getTodayDate() : new Date().toLocaleDateString('en-CA'));
         const freshDuties = (window.Store && typeof window.Store.getDailyDuties === 'function')
           ? window.Store.getDailyDuties(targetDate, false)
           : { yemekciler: [], muezzin: '', note: '' };
@@ -217,18 +217,6 @@ window.App = {
 
     // Yatak kontrolü zamanlayıcısını sayfa açılışında da bir kez denetle
     this.checkAndTriggerYatakReminder();
-
-    // Yeni sürümde ogrenciler.csv dosyasını arka planda otomatik çek ve eşitle (Sıfır soru, sıfır sürükle-bırak!)
-    const currentBuildVer = '20261015_v10.39_MASTER_EXCEL_STRICT';
-    if (localStorage.getItem('oay_auto_csv_synced_build') !== currentBuildVer) {
-      if (window.Store && typeof window.Store.syncFromManualDataFile === 'function') {
-        setTimeout(() => {
-          window.Store.syncFromManualDataFile().then(() => {
-            try { localStorage.setItem('oay_auto_csv_synced_build', currentBuildVer); } catch(e){}
-          }).catch(() => {});
-        }, 500);
-      }
-    }
   },
 
   // Tarayıcı ve PWA önbelleğini tek tıkla tamamen temizleyip en güncel kodları zorla yükleme
@@ -1825,7 +1813,7 @@ window.App = {
                 class="w-full py-2.5 px-4 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 text-xs font-black border-2 border-amber-300 transition flex items-center justify-center gap-2 cursor-pointer shadow-sm active:scale-95"
                 title="Yeni özellikleri göremiyorsanız önbelleği temizleyip sayfayı yeniler">
                 <span class="text-sm">🔄</span>
-                <span>Sistemi & Önbelleği Sıfırla (v10.48)</span>
+                <span>Sistemi & Önbelleği Sıfırla (v10.49)</span>
               </button>
             </div>
           </div>
@@ -2455,60 +2443,6 @@ window.App = {
       event.target.value = '';
     };
     reader.readAsText(file);
-  },
-
-  // --- Sistemde Kayıtlı Olan Tüm Talebeleri ogrenciler.csv Olarak İndirme (UTF-8 BOM ile %100 Türkçe Uyumlu) ---
-  exportStudentsToCsv() {
-    try {
-      const students = (window.Store && typeof window.Store.getAllStudents === 'function')
-        ? window.Store.getAllStudents()
-        : [];
-      if (!students || students.length === 0) {
-        this.showToast('Sistemde indirilecek öğrenci kaydı bulunamadı.', 'warning');
-        return;
-      }
-
-      // Sıralı liste (5-A -> 8-B)
-      const sorted = (window.Store && typeof window.Store.sortStudentsByClassAndNo === 'function')
-        ? window.Store.sortStudentsByClassAndNo(students)
-        : students;
-
-      const header = 'Okul No;Adı;Soyadı;Sınıfı;Okulu;Seviye;Etüt Hocası;Dahili Hocası;Yatakhane;Veli Telefon;Veli Şifresi;Aile Kodu';
-      const rows = sorted.map(s => {
-        const eff = this.getEffectiveStudentData ? this.getEffectiveStudentData(s) : s;
-        const no = (eff.studentNo || '').toString().trim();
-        const fn = (eff.firstName || '').toString().trim();
-        const ln = (eff.lastName || '').toString().trim();
-        const cls = (eff.className || '').toString().trim();
-        const school = (eff.school || '-').toString().trim();
-        const seviye = (eff.seviye || 'Seviye 1').toString().trim();
-        const etut = (eff.etutHocasi || '').toString().trim();
-        const dahili = (eff.dahiliHoca || '').toString().trim();
-        const yatak = (eff.yatakhane || '').toString().trim();
-        const phone = (eff.parentPhone || eff.fatherPhone || '').toString().trim();
-        const pass = (eff.password || '123').toString().trim();
-        const fam = (eff.familyCode || (ln ? ln + '2026' : 'AILE2026')).toString().trim().toUpperCase();
-
-        return [no, fn, ln, cls, school, seviye, etut, dahili, yatak, phone, pass, fam].join(';');
-      });
-
-      // UTF-8 BOM (\uFEFF) ile birleştir ki Excel ve metin editörlerinde Türkçe harfler asla bozulmasın
-      const csvContent = '\uFEFF' + [header, ...rows].join('\r\n');
-      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'ogrenciler.csv';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-
-      this.showToast(`✓ Sistemdeki ${sorted.length} talebenin güncel bilgileri ogrenciler.csv olarak indirildi!`, 'success');
-    } catch (err) {
-      console.error('CSV Export Error:', err);
-      this.showToast('CSV indirme hatası: ' + err.message, 'error');
-    }
   },
 
   // --- Manuel Dosyadan (ogrenciler.csv, ogrenciler.json veya js/ogrenciler-data.js) Güncel Bilgileri Çekme ---
@@ -3423,8 +3357,7 @@ window.App = {
               placeholder="Oda..."
               oninput="window.App.handleNewStudentCellChange(${item.tempIndex}, 'yatakhane', this.value)"
               onkeydown="window.App.handleExcelKeyDown(event, null, 'yatakhane', true, ${item.tempIndex})"
-              class="w-full px-1.5 py-1 text-xs font-medium text-indigo-900 bg-white border border-slate-300 rounded focus:border-amber-500 focus:bg-amber-50/20 focus:outline-none transition ${hasDraft && this.studentDrafts[s.id].yatakhane !== undefined ? 'bg-amber-100/60 border-amber-400 font-bold' : ''}"
-              ${isDeleted ? 'disabled' : ''}>
+              class="w-full px-1.5 py-1 text-xs font-medium text-indigo-900 bg-white border border-emerald-400 rounded focus:ring-1 focus:ring-emerald-500 focus:outline-none">
           </td>
 
           <!-- Veli Şifresi -->
@@ -4423,9 +4356,15 @@ window.App = {
     return true;
   },
 
+  getLocalTodayStr() {
+    return (window.Store && typeof window.Store.getTodayDate === 'function')
+      ? window.Store.getTodayDate()
+      : new Date().toLocaleDateString('en-CA');
+  },
+
   hasUnsavedDutyChanges() {
     if (this.activeTab !== 'gorevler') return false;
-    const targetDate = this.selectedDutyDate || new Date().toISOString().split('T')[0];
+    const targetDate = this.selectedDutyDate || this.getLocalTodayStr();
     const saved = (window.Store && typeof window.Store.getDailyDuties === 'function')
       ? window.Store.getDailyDuties(targetDate, false)
       : { yemekciler: [], muezzin: '', note: '' };
@@ -4443,7 +4382,7 @@ window.App = {
 
   autoSaveDailyDuties() {
     if (!this.isAuthorizedForDuties()) return;
-    const targetDate = this.selectedDutyDate || new Date().toISOString().split('T')[0];
+    const targetDate = this.selectedDutyDate || this.getLocalTodayStr();
     const payload = {
       date: targetDate,
       yemekciler: Array.isArray(this.draftDutyYemekciler) ? [...this.draftDutyYemekciler] : [],
@@ -4462,7 +4401,7 @@ window.App = {
     const isAuthorized = this.isAuthorizedForDuties();
     const isSuperAdmin = this.currentSession && (this.currentSession.role === 'superadmin' || this.currentSession.staffId === 'admin_root');
 
-    const realToday = new Date().toISOString().split('T')[0];
+    const realToday = this.getLocalTodayStr();
     if (!this.selectedDutyDate) {
       this.selectedDutyDate = realToday;
     }
@@ -5041,10 +4980,13 @@ window.App = {
       this.showToast('Günün görevlilerini kopyalama yetkisi veli hesabında bulunmamaktadır.', 'warning');
       return;
     }
-    const curDate = this.selectedDutyDate || new Date().toISOString().split('T')[0];
-    const prevDateObj = new Date(curDate + 'T00:00:00');
+    const curDate = this.selectedDutyDate || this.getLocalTodayStr();
+    const parts = curDate.split('-').map(Number);
+    const prevDateObj = new Date(parts[0], parts[1] - 1, parts[2], 12, 0, 0);
     prevDateObj.setDate(prevDateObj.getDate() - 1);
-    const prevIso = prevDateObj.toISOString().split('T')[0];
+    const prevIso = (window.Store && typeof window.Store.formatLocalDate === 'function')
+      ? window.Store.formatLocalDate(prevDateObj)
+      : `${prevDateObj.getFullYear()}-${String(prevDateObj.getMonth() + 1).padStart(2, '0')}-${String(prevDateObj.getDate()).padStart(2, '0')}`;
 
     const prevDuties = (window.Store && typeof window.Store.getDailyDuties === 'function')
       ? window.Store.getDailyDuties(prevIso, false)
@@ -5069,7 +5011,7 @@ window.App = {
       return;
     }
 
-    const dateToDel = targetDate || this.selectedDutyDate || new Date().toISOString().split('T')[0];
+    const dateToDel = targetDate || this.selectedDutyDate || this.getLocalTodayStr();
     if (!confirm(`${dateToDel} tarihli nöbetçi kayıtlarını temizlemek istediğinize emin misiniz?`)) {
       return;
     }
@@ -5166,7 +5108,7 @@ window.App = {
     const noteInput = document.getElementById('duty-note-input');
     const note = noteInput ? noteInput.value.trim() : (this.draftDutyNote || '');
     this.draftDutyNote = note;
-    const date = this.selectedDutyDate || new Date().toISOString().split('T')[0];
+    const date = this.selectedDutyDate || this.getLocalTodayStr();
 
     const payload = {
       date,
