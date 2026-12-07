@@ -9,10 +9,10 @@
   <title>Ömer Avniyel Akademi • Canlı TV Panosu</title>
   <meta name="description" content="Ömer Avniyel Akademi Canlı TV Bilgi ve Duyuru Panosu">
 
-  <!-- OTOMATİK ÖNBELLEK SIFIRLAYICI & ZORLA YENİ SÜRÜM MOTORU (v10.48 - KALICI ÖĞRENCİ SİLME & SENKRONİZASYON) -->
+  <!-- OTOMATİK ÖNBELLEK SIFIRLAYICI & ZORLA YENİ SÜRÜM MOTORU (v10.49 - TAM SENKRONİZASYON & SAAT DİLİMİ DÜZELTMESİ) -->
   <script>
     (function() {
-      var CURRENT_BUILD = '20261111_v10.48_PERMANENT_DELETE_STABLE';
+      var CURRENT_BUILD = '20261207_v10.49_DEEP_SYNC_FIX';
       var savedBuild = localStorage.getItem('oay_pano_build_version');
 
       window.forcePurgePanoCache = function() {
@@ -318,16 +318,16 @@
   <div class="fixed bottom-8 right-3 z-40 opacity-60 hover:opacity-100 transition-opacity">
     <button type="button" onclick="window.forcePurgePanoCache()" 
       class="px-2.5 py-1 rounded-xl bg-slate-900/90 text-amber-400 hover:text-amber-300 border border-amber-500/50 text-[10px] font-black shadow-lg flex items-center gap-1 cursor-pointer">
-      <span>🔄</span> <span>Panoyu & Önbelleği Yenile (v10.48)</span>
+      <span>🔄</span> <span>Panoyu & Önbelleği Yenile (v10.49)</span>
     </button>
   </div>
 
-  <!-- Hadis Veritabanı, Manuel Talebe Verisi, Store, Leaderboard ve Kur'an Hatim Modülleri (v10.48) -->
-  <script src="js/ogrenciler-data.js?v=10.48"></script>
-  <script src="js/hadisler.js?v=10.48"></script>
-  <script src="js/store.js?v=10.48"></script>
-  <script src="js/leaderboard.js?v=10.48"></script>
-  <script src="js/quran-tracker.js?v=10.48"></script>
+  <!-- Hadis Veritabanı, Manuel Talebe Verisi, Store, Leaderboard ve Kur'an Hatim Modülleri (v10.49) -->
+  <script src="js/ogrenciler-data.js?v=10.49"></script>
+  <script src="js/hadisler.js?v=10.49"></script>
+  <script src="js/store.js?v=10.49"></script>
+  <script src="js/leaderboard.js?v=10.49"></script>
+  <script src="js/quran-tracker.js?v=10.49"></script>
 
   <!-- Pano TV Yönetim Motoru (v7.0 - Kesintisiz Kalp Atışı & Donmayan Sayaç) -->
   <script>
@@ -498,8 +498,12 @@
         };
         window.addEventListener('cloud-sync-done', refreshCurrent);
         window.addEventListener('quran-tracker-updated', refreshCurrent);
-        window.addEventListener('daily-duties-updated', (ev) => {
-          const duties = ev.detail || (window.Store ? window.Store.getDailyDuties() : null);
+        window.addEventListener('students-updated', refreshCurrent);
+        window.addEventListener('student-deleted', refreshCurrent);
+        window.addEventListener('daily-duties-updated', () => {
+          const duties = (window.Store && typeof window.Store.getDailyDuties === 'function')
+            ? window.Store.getDailyDuties(this.getTodayDate())
+            : null;
           if (duties) this.updateTickerWithDuties(duties);
           refreshCurrent();
         });
@@ -1303,14 +1307,16 @@
 
       // SLAYT 4: 🎯 GÜNÜN GÖREVLİ TALEBELERİ (YEMEKÇİLER & MÜEZZİN)
       renderSlideDailyDuties(container) {
-        const todayStr = new Date().toISOString().split('T')[0];
+        const todayStr = this.getTodayDate();
         const duties = (window.Store && typeof window.Store.getDailyDuties === 'function')
           ? window.Store.getDailyDuties(todayStr)
           : { yemekciler: [], muezzin: '', note: '' };
 
-        const tomorrowDate = new Date();
-        tomorrowDate.setDate(tomorrowDate.getDate() + 1);
-        const tomorrowStr = tomorrowDate.toISOString().split('T')[0];
+        const nowLocal = new Date();
+        const tomorrowDate = new Date(nowLocal.getFullYear(), nowLocal.getMonth(), nowLocal.getDate() + 1, 12, 0, 0);
+        const tomorrowStr = (window.Store && typeof window.Store.formatLocalDate === 'function')
+          ? window.Store.formatLocalDate(tomorrowDate)
+          : `${tomorrowDate.getFullYear()}-${String(tomorrowDate.getMonth() + 1).padStart(2, '0')}-${String(tomorrowDate.getDate()).padStart(2, '0')}`;
         const tomorrowDuties = (window.Store && typeof window.Store.getDailyDuties === 'function')
           ? window.Store.getDailyDuties(tomorrowStr, false)
           : null;
@@ -1747,10 +1753,13 @@
         const leaderboard = window.Store.getQuranLeaderboard ? window.Store.getQuranLeaderboard(10, 'ALL') : [];
         const groupSummaries = window.Store.getQuranGroupSummary ? window.Store.getQuranGroupSummary() : [];
         const allRecords = window.Store.getAllQuranRecords ? window.Store.getAllQuranRecords() : {};
+        const activeStudents = window.Store.getStudents ? window.Store.getStudents(false) : [];
 
         let totalLifetimePages = 0;
         let totalCompletedHatims = 0;
-        Object.values(allRecords).forEach(r => {
+        activeStudents.forEach(s => {
+          if (!s || !s.id) return;
+          const r = allRecords[s.id];
           if (r && typeof window.Store?.calculateQuranStats === 'function') {
             const stats = window.Store.calculateQuranStats(r.currentPage, r.hatimCount);
             totalLifetimePages += (stats?.totalLifetimePages || 0);

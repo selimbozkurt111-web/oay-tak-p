@@ -1,5 +1,5 @@
-// sw.js - Ömer Avniyel Akademi PWA Service Worker (v10.48 - Kalıcı Öğrenci Silme ve Canlı Senkronizasyon)
-const CACHE_NAME = 'oay-takip-cache-v10.48';
+// sw.js - Ömer Avniyel Akademi PWA Service Worker (v10.49 - Kesintisiz Firebase & Çoklu Cihaz Senkronizasyonu)
+const CACHE_NAME = 'oay-takip-cache-v10.49';
 
 // Statik temel dosyalar
 const STATIC_ASSETS = [
@@ -48,12 +48,27 @@ self.addEventListener('fetch', (event) => {
 
   const url = event.request.url;
 
-  // Firebase Realtime, Formsubmit, CDN servislerini SW karışmasın
+  // Canlı SSE akışlarına, harici alan adlarına, Firebase ve CDN servislerine SW kesinlikle karışmasın
+  const acceptHeader = event.request.headers ? (event.request.headers.get('accept') || '') : '';
+  if (acceptHeader.includes('text/event-stream')) {
+    return;
+  }
+
+  try {
+    const reqUrl = new URL(url);
+    if (reqUrl.origin !== self.location.origin) {
+      return;
+    }
+  } catch (e) {}
+
   if (
+    url.includes('firebaseio.com') ||
     url.includes('firebasedatabase.app') ||
+    url.includes('googleapis.com') ||
     url.includes('formsubmit.co') ||
     url.includes('cdn.tailwindcss.com') ||
-    url.includes('cdnjs.cloudflare.com')
+    url.includes('cdnjs.cloudflare.com') ||
+    url.includes('cdn.jsdelivr.net')
   ) {
     return;
   }
