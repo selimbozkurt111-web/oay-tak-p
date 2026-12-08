@@ -19,7 +19,12 @@ window.TestResultsModule = {
     subject: 'Matematik',
     unit: '1. Ünite',
     topic: 'EBOB - EKOK',
-    date: new Date().toISOString().split('T')[0],
+    date: (window.Store && typeof window.Store.getTodayDate === 'function')
+      ? window.Store.getTodayDate()
+      : (function() {
+          const now = new Date();
+          return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+        })(),
     totalQuestions: 20,
     wrongPenalty: 3 // 3: LGS (3Y 1D), 0: Yanlış götürmez, 4: YKS (4Y 1D)
   },

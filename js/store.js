@@ -865,6 +865,20 @@ class DataStore {
     }
   }
 
+  // Yoklama dizisini Firebase için çakışmasız anahtarlı nesneye dönüştürür
+  attendanceArrayToMap(attList) {
+    const map = {};
+    if (!Array.isArray(attList)) return map;
+    attList.forEach(a => {
+      if (!a || !a.studentId) return;
+      const cat = a.category || 'namaz';
+      const sub = cat === 'namaz' ? (a.prayerTime || 'Sabah') : cat;
+      const recId = a.id || `att_${cat}_${a.studentId}_${a.date}_${sub}`;
+      map[this.makeSafeFirebaseKey(recId)] = { ...a, id: recId };
+    });
+    return map;
+  }
+
   // Tüm Veritabanını Tek Tıkla Buluta İlk Yükleme
   async pushAllToCloud() {
     const baseUrl = this.getFirebaseUrl();
@@ -876,7 +890,7 @@ class DataStore {
       settings: this.getSettings(),
       students: this.getAllStudents(),
       staff: this.getStaff(),
-      attendance: this.getAttendance(),
+      attendance: this.attendanceArrayToMap(this.getAttendance()),
       performance: this.getPerformances(),
       academicScores: this.getAcademicScores(),
       testResults: this.getTestResults(),
@@ -1084,12 +1098,14 @@ class DataStore {
     localStorage.removeItem('yoklama_custom_added_students_v1');
     localStorage.setItem('yoklama_custom_added_students_v1', JSON.stringify({}));
 
-    // 5. Öğrenci listesi (Akıllı Birleştirme: Silinenleri ayıklar ve yerel düzenlemeleri korur)
+    // 5. Öğrenci listesi (Akıllı Birleştirme: Silinenleri ayıklar ve son 15 sn içindeki yerel düzenlemeleri korur)
     let cloudStudentsList = Array.isArray(cloudData.students) 
       ? cloudData.students 
       : (cloudData.students && typeof cloudData.students === 'object' ? Object.values(cloudData.students).filter(Boolean) : []);
 
-    if (Array.isArray(cloudStudentsList) && cloudStudentsList.length > 0) {
+    const timeSinceEditPoll = this._lastStudentEditTime ? (Date.now() - this._lastStudentEditTime) : 999999;
+    const timeSincePushPoll = this._lastStudentPushTime ? (Date.now() - this._lastStudentPushTime) : 999999;
+    if (Array.isArray(cloudStudentsList) && cloudStudentsList.length > 0 && timeSinceEditPoll >= 15000 && timeSincePushPoll >= 15000) {
       // Silinmiş olanları ayıkla
       const validCloudStudents = cloudStudentsList.filter(s => s && s.id && !this.isStudentDeleted(s.id));
       const finalCleanList = this.deduplicateStudents(validCloudStudents, false);
@@ -1223,6 +1239,9 @@ class DataStore {
       localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(merged));
       if (window.LeaveReturnModule && typeof window.LeaveReturnModule.refreshSettings === 'function') {
         window.LeaveReturnModule.refreshSettings();
+      }
+      if (window.LeaveTrackerModule && typeof window.LeaveTrackerModule.syncExitTimeFromSettings === 'function') {
+        window.LeaveTrackerModule.syncExitTimeFromSettings();
       }
     }
 
@@ -1512,9 +1531,15 @@ class DataStore {
           } else if (path.startsWith('quranTracker')) {
             this.handleRealtimeQuranTracker(path, data);
           } else if (path.startsWith('custom_student_nos') || path.startsWith('customStudentNos')) {
-            if (data && typeof data === 'object') {
+            if (data !== undefined && data !== null) {
               const localCustomNos = this.getCustomStudentNos();
-              const merged = { ...localCustomNos, ...data };
+              const parts = path.split('/');
+              let merged = { ...localCustomNos };
+              if (parts.length >= 2 && parts[1]) {
+                merged[parts[1]] = data;
+              } else if (typeof data === 'object') {
+                merged = { ...localCustomNos, ...data };
+              }
               localStorage.setItem(STORAGE_KEYS.CUSTOM_STUDENT_NOS, JSON.stringify(merged));
               const rawSt = localStorage.getItem(STORAGE_KEYS.STUDENTS);
               if (rawSt) {
@@ -1537,7 +1562,13 @@ class DataStore {
           } else if (path.startsWith('deleted_student_ids') || path.startsWith('deletedStudentIds')) {
             if (data && typeof data === 'object') {
               const currentDeleted = this.getDeletedStudentIds();
-              const merged = { ...currentDeleted, ...data };
+              const parts = path.split('/');
+              let merged = { ...currentDeleted };
+              if (parts.length >= 2 && parts[1]) {
+                merged[parts[1]] = data;
+              } else {
+                merged = { ...currentDeleted, ...data };
+              }
               // Sadece yerel hafızaya yaz (syncToCloud çağrılmaz, cihazlar arası ping-pong döngüsü oluşmaz)
               localStorage.setItem(STORAGE_KEYS.DELETED_STUDENT_IDS, JSON.stringify(merged));
               const rawSt = localStorage.getItem(STORAGE_KEYS.STUDENTS);
@@ -1764,6 +1795,9 @@ class DataStore {
       localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(merged));
       if (window.LeaveReturnModule && typeof window.LeaveReturnModule.refreshSettings === 'function') {
         window.LeaveReturnModule.refreshSettings();
+      }
+      if (window.LeaveTrackerModule && typeof window.LeaveTrackerModule.syncExitTimeFromSettings === 'function') {
+        window.LeaveTrackerModule.syncExitTimeFromSettings();
       }
       window.dispatchEvent(new CustomEvent('cloud-sync-done', { detail: { type: 'settings', data: merged } }));
     } catch (e) {
@@ -3162,7 +3196,7 @@ class DataStore {
       const att = this.getAttendance().filter(a => a && a.studentId !== studentId);
       localStorage.setItem(STORAGE_KEYS.ATTENDANCE, JSON.stringify(att));
       if (this.isCloudEnabled()) {
-        this.syncToCloud('kurs_data/attendance', att);
+        this.syncToCloud('kurs_data/attendance', this.attendanceArrayToMap(att));
       }
 
       // 2. Performans kayıtlarını temizle

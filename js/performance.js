@@ -6,8 +6,20 @@
  */
 
 window.AkademiModule = {
+  getLocalToday() {
+    if (window.Store && typeof window.Store.getTodayDate === 'function') {
+      return window.Store.getTodayDate();
+    }
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  },
   currentSubCategory: 'takviye', // 'takviye' | 'genel'
-  currentDate: new Date().toISOString().split('T')[0],
+  currentDate: (window.Store && typeof window.Store.getTodayDate === 'function')
+    ? window.Store.getTodayDate()
+    : (function() {
+        const now = new Date();
+        return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      })(),
   selectedGrade: 'ALL',          // 'ALL' | '5' | '6' | '7' | '8'
   selectedEtut: 'ALL',           // 'ALL' | '5-A|YASİN EKİNCİ' vb.
   selectedClasses: [],           // Geriye dönük uyumluluk
@@ -47,11 +59,11 @@ window.AkademiModule = {
     if (window.Store && typeof window.Store.getWeekRange === 'function') {
       return window.Store.getWeekRange(dateStr).endDate;
     }
-    const d = dateStr ? new Date(dateStr) : new Date();
+    const d = dateStr ? new Date(dateStr + 'T12:00:00') : new Date();
     const day = d.getDay();
     const diff = 6 - day;
     d.setDate(d.getDate() + diff);
-    return d.toISOString().split('T')[0];
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   },
 
   init() {
@@ -76,19 +88,27 @@ window.AkademiModule = {
   },
 
   prevWeekSaturday() {
-    const d = new Date(this.currentDate);
+    const parts = (this.currentDate || this.getLocalToday()).split('-').map(Number);
+    const d = new Date(parts[0], parts[1] - 1, parts[2], 12, 0, 0);
     d.setDate(d.getDate() - 7);
-    this.setDate(d.toISOString().split('T')[0]);
+    const nextStr = (window.Store && typeof window.Store.formatLocalDate === 'function')
+      ? window.Store.formatLocalDate(d)
+      : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    this.setDate(nextStr);
   },
 
   nextWeekSaturday() {
-    const d = new Date(this.currentDate);
+    const parts = (this.currentDate || this.getLocalToday()).split('-').map(Number);
+    const d = new Date(parts[0], parts[1] - 1, parts[2], 12, 0, 0);
     d.setDate(d.getDate() + 7);
-    this.setDate(d.toISOString().split('T')[0]);
+    const nextStr = (window.Store && typeof window.Store.formatLocalDate === 'function')
+      ? window.Store.formatLocalDate(d)
+      : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    this.setDate(nextStr);
   },
 
   setThisWeekSaturday() {
-    this.setDate(new Date().toISOString().split('T')[0]);
+    this.setDate(this.getLocalToday());
   },
 
   getDayName(dateStr) {

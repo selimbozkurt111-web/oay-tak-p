@@ -9,9 +9,24 @@
  */
 
 window.LeaveReturnModule = {
+  getLocalToday() {
+    if (window.Store && typeof window.Store.getTodayDate === 'function') {
+      return window.Store.getTodayDate();
+    }
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  },
   viewMode: 'daily', // 'daily' | 'monthly'
-  currentMonth: new Date().toISOString().substring(0, 7), // '2026-09'
-  currentDate: new Date().toISOString().split('T')[0],
+  currentMonth: (function() {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  })(), // '2026-09'
+  currentDate: (window.Store && typeof window.Store.getTodayDate === 'function')
+    ? window.Store.getTodayDate()
+    : (function() {
+        const now = new Date();
+        return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      })(),
   expectedSundayTime: localStorage.getItem('yoklama_expected_sunday_time') || localStorage.getItem('yoklama_expected_return_time') || '18:00',
   expectedMondayTime: localStorage.getItem('yoklama_expected_monday_time') || '08:00',
   expectedReturnTime: localStorage.getItem('yoklama_expected_sunday_time') || localStorage.getItem('yoklama_expected_return_time') || '18:00',
@@ -62,13 +77,17 @@ window.LeaveReturnModule = {
   getPreviousDayString(dateStr) {
     const d = dateStr.includes('T') ? new Date(dateStr) : new Date(dateStr + 'T12:00:00');
     d.setDate(d.getDate() - 1);
-    return d.toISOString().split('T')[0];
+    return (window.Store && typeof window.Store.formatLocalDate === 'function')
+      ? window.Store.formatLocalDate(d)
+      : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   },
 
   getNextDayString(dateStr) {
     const d = dateStr.includes('T') ? new Date(dateStr) : new Date(dateStr + 'T12:00:00');
     d.setDate(d.getDate() + 1);
-    return d.toISOString().split('T')[0];
+    return (window.Store && typeof window.Store.formatLocalDate === 'function')
+      ? window.Store.formatLocalDate(d)
+      : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   },
 
   setDate(dateStr) {
@@ -81,7 +100,7 @@ window.LeaveReturnModule = {
   },
 
   setToday() {
-    this.setDate(new Date().toISOString().split('T')[0]);
+    this.setDate(this.getLocalToday());
   },
 
   prevDay() {
@@ -127,7 +146,8 @@ window.LeaveReturnModule = {
   },
 
   setThisMonth() {
-    this.setMonth(new Date().toISOString().substring(0, 7));
+    const now = new Date();
+    this.setMonth(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`);
   },
 
   setMonthlyStatusFilter(filter) {
