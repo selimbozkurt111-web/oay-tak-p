@@ -1,5 +1,5 @@
-// sw.js - Ömer Avniyel Akademi PWA Service Worker (v10.49 - Kesintisiz Firebase & Çoklu Cihaz Senkronizasyonu)
-const CACHE_NAME = 'oay-takip-cache-v10.49';
+// sw.js - Ömer Avniyel Akademi PWA Service Worker (v10.50 - Kesintisiz Firebase & Çoklu Cihaz Senkronizasyonu)
+const CACHE_NAME = 'oay-takip-cache-v10.50';
 
 // Statik temel dosyalar
 const STATIC_ASSETS = [
@@ -91,11 +91,13 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // JS, JSON ve CSV dosyaları: Önce doğrudan ağa sor, yoksa önbellekten al
+  // JS, JSON ve CSV dosyaları: Önce doğrudan ağa sor, yoksa önbellekten al (asla undefined dönmez)
   if (url.endsWith('.html') || url.includes('/js/') || url.endsWith('.json') || url.endsWith('.csv')) {
     event.respondWith(
       fetch(event.request).catch(() => {
-        return caches.match(event.request);
+        return caches.match(event.request).then((cached) => {
+          return cached || new Response('', { status: 503, statusText: 'Offline' });
+        });
       })
     );
     return;
@@ -114,7 +116,9 @@ self.addEventListener('fetch', (event) => {
         return networkResponse;
       })
       .catch(() => {
-        return caches.match(event.request);
+        return caches.match(event.request).then((cached) => {
+          return cached || new Response('', { status: 503, statusText: 'Offline' });
+        });
       })
   );
 });
