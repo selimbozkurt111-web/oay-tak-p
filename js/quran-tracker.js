@@ -618,7 +618,7 @@ window.QuranTrackerModule = {
       }
     } else {
       if (window.App && typeof window.App.showToast === 'function') {
-        window.App.showToast('Sıfırlama sırasında hata oluştu: ' + (res?.error || 'Bilinmiyor'), 'error');
+        window.App.showToast('Sıfırlama sırasında hata oluştu: ' + ((res && res.error) || 'Bilinmiyor'), 'error');
       }
     }
   },

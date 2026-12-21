@@ -1955,7 +1955,7 @@ Talebemizin azim ve gayretinin daim olmasını temenni eder, başarılar dileriz
             </div>
             <div class="flex items-center gap-2">
               <span class="px-2.5 py-1 rounded-xl bg-amber-100 text-amber-900 font-black text-xs border border-amber-200">
-                ${p.criteria?.score || 0} Puan
+                ${(p.criteria && p.criteria.score) || 0} Puan
               </span>
               <button onclick="window.AkademiModule.deleteEntry('${p.id}')" 
                 class="text-slate-400 hover:text-rose-600 p-1 transition" title="Sil">
@@ -1965,9 +1965,9 @@ Talebemizin azim ve gayretinin daim olmasını temenni eder, başarılar dileriz
           </div>
 
           <div class="grid grid-cols-3 gap-2 text-[10px] bg-white p-2 rounded-xl border border-slate-100 text-slate-600 mb-2">
-            <div>Katılım: <span class="font-bold text-amber-500">${'★'.repeat(p.criteria?.participation || 5)}</span></div>
-            <div>Ödev/Ezber: <span class="font-bold text-amber-500">${'★'.repeat(p.criteria?.homework || 5)}</span></div>
-            <div>Uyum/Namaz: <span class="font-bold text-amber-500">${'★'.repeat(p.criteria?.behavior || 5)}</span></div>
+            <div>Katılım: <span class="font-bold text-amber-500">${'★'.repeat((p.criteria && p.criteria.participation) || 5)}</span></div>
+            <div>Ödev/Ezber: <span class="font-bold text-amber-500">${'★'.repeat((p.criteria && p.criteria.homework) || 5)}</span></div>
+            <div>Uyum/Namaz: <span class="font-bold text-amber-500">${'★'.repeat((p.criteria && p.criteria.behavior) || 5)}</span></div>
           </div>
 
           ${p.badges && p.badges.length > 0 ? `

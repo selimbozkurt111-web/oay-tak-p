@@ -117,7 +117,7 @@ window.LeaderboardModule = {
     const reason = document.getElementById('bonus-reason-input').value.trim() || 'Örnek Gayret & Ahlak';
     const hocaName = (window.Store && typeof window.Store.getCurrentUserName === 'function')
       ? window.Store.getCurrentUserName()
-      : (window.App?.currentSession?.name || window.App?.currentSession?.user?.fullName || 'Eğitmen');
+      : ((window.App && window.App.currentSession && (window.App.currentSession.name || (window.App.currentSession.user && window.App.currentSession.user.fullName))) || 'Eğitmen');
     const date = this.targetDate;
 
     window.Store.addBonusPoint(this.bonusModalStudentId, points, reason, hocaName, date);
@@ -151,10 +151,10 @@ window.LeaderboardModule = {
 
     this.certModalData = {
       student: st,
-      rank: rank || item?.rank || 1,
+      rank: rank || (item && item.rank) || 1,
       periodLabel: periodTitle,
       periodType: this.period === 'haftalik' ? 'HAFTANIN TALEBESİ' : 'AYIN TALEBESİ',
-      totalScore: item?.totalScore || 0,
+      totalScore: (item && item.totalScore) || 0,
       className: st.className,
       dateStr: new Date().toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' })
     };
@@ -193,7 +193,7 @@ window.LeaderboardModule = {
       return;
     }
 
-    const st = this.certModalData?.student;
+    const st = this.certModalData && this.certModalData.student;
     const name = st ? `${st.firstName}_${st.lastName}`.replace(/\s+/g, '_') : 'Talebe';
     const btn = document.getElementById('btn-download-cert-img');
     const oldText = btn ? btn.innerHTML : '';

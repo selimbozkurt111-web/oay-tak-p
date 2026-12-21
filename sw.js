@@ -1,5 +1,5 @@
-// sw.js - Ömer Avniyel Akademi PWA Service Worker (v10.52 - Yatak Odası Filtresi)
-const CACHE_NAME = 'oay-takip-cache-v10.52';
+// sw.js - Ömer Avniyel Akademi PWA Service Worker (v10.53 - Mobil Hafıza & Eski Telefon Uyumu)
+const CACHE_NAME = 'oay-takip-cache-v10.53';
 
 // Statik temel dosyalar
 const STATIC_ASSETS = [

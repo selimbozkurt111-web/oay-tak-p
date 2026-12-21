@@ -158,8 +158,106 @@ const SEED_STUDENTS = (typeof window !== 'undefined' && Array.isArray(window.MAN
 
 class DataStore {
   constructor() {
+    this._attendanceCache = null; // Tüm yoklama kayıtları RAM'de anlık erişimde tutulur (0ms okuma, sıfır taşma)
+    this._memStorage = {};        // Gizli sekme / dolu depolama yedek bellek katmanı
+    this.activeAdminOtp = null;   // Bellekte geçici OTP kodu
     this.init();
-    this.activeAdminOtp = null; // Bellekte geçici OTP kodu
+  }
+
+  // Taşma (QuotaExceededError) ve Gizli Sekme Korumalı Güvenli Depolama Motoru
+  safeGetStorage(key) {
+    try {
+      const val = localStorage.getItem(key);
+      if (val !== null && val !== undefined) return val;
+    } catch (e) {}
+    return (this._memStorage && this._memStorage[key] !== undefined) ? this._memStorage[key] : null;
+  }
+
+  freeRedundantStorageKeys() {
+    const redundant = [
+      'yoklama_students_backup_v1',
+      'yoklama_students_backup_last',
+      'yoklama_quran_tracker_backup_v1',
+      'yoklama_custom_hadisler_meta_v1'
+    ];
+    redundant.forEach(k => {
+      try { localStorage.removeItem(k); } catch (e) {}
+    });
+  }
+
+  safeSetStorage(key, valueStr) {
+    if (!this._memStorage) this._memStorage = {};
+    this._memStorage[key] = valueStr;
+    try {
+      localStorage.setItem(key, valueStr);
+      return true;
+    } catch (e) {
+      // 1. Gereksiz yedek kopyaları silip tekrar dene
+      this.freeRedundantStorageKeys();
+      try {
+        localStorage.setItem(key, valueStr);
+        return true;
+      } catch (e2) {
+        // 2. Hâlâ yer yoksa yoklama yerel önbelleğini son 30 güne daralt (RAM ve Firebase'de tüm arşiv eksiksiz kalır)
+        if (key !== STORAGE_KEYS.ATTENDANCE && Array.isArray(this._attendanceCache)) {
+          try {
+            const trimmed = this.compactAttendanceForStorage(this._attendanceCache, 30);
+            localStorage.setItem(STORAGE_KEYS.ATTENDANCE, JSON.stringify(trimmed));
+            localStorage.setItem(key, valueStr);
+            return true;
+          } catch (e3) {}
+        }
+        return false;
+      }
+    }
+  }
+
+  compactAttendanceForStorage(list, maxDays = 0) {
+    if (!Array.isArray(list)) return [];
+    let source = list;
+    if (maxDays > 0) {
+      const d = new Date();
+      d.setDate(d.getDate() - maxDays);
+      const cutoff = this.formatLocalDate(d);
+      source = list.filter(a => a && a.date && a.date >= cutoff);
+    }
+    const out = [];
+    for (let i = 0; i < source.length; i++) {
+      const a = source[i];
+      if (!a || !a.studentId || !a.date) continue;
+      const item = {
+        studentId: a.studentId,
+        date: a.date,
+        status: a.status
+      };
+      if (a.category && a.category !== 'namaz') item.category = a.category;
+      if (a.prayerTime) item.prayerTime = a.prayerTime;
+      if (a.subType && a.category && a.category !== 'namaz') item.subType = a.subType;
+      if (a.recordedBy) item.recordedBy = a.recordedBy;
+      if (a.recordedAt) item.recordedAt = a.recordedAt;
+      if (a.note) item.note = a.note;
+      out.push(item);
+    }
+    return out;
+  }
+
+  saveAttendanceList(list) {
+    const clean = Array.isArray(list) ? list.filter(Boolean) : [];
+    this._attendanceCache = clean;
+    const windows = [0, 45, 21, 7];
+    for (let i = 0; i < windows.length; i++) {
+      const days = windows[i];
+      const compacted = this.compactAttendanceForStorage(clean, days);
+      const serialized = JSON.stringify(compacted);
+      try {
+        localStorage.setItem(STORAGE_KEYS.ATTENDANCE, serialized);
+        this._memStorage[STORAGE_KEYS.ATTENDANCE] = serialized;
+        return true;
+      } catch (e) {
+        if (i === 0) this.freeRedundantStorageKeys();
+      }
+    }
+    return false;
   }
 
   init() {
@@ -199,15 +297,17 @@ class DataStore {
       localStorage.setItem(STORAGE_KEYS.PASSIVE_STUDENT_IDS, JSON.stringify({}));
     } catch (e) {}
 
-    if (!localStorage.getItem(STORAGE_KEYS.ACADEMIC_SCORES)) {
-      localStorage.setItem(STORAGE_KEYS.ACADEMIC_SCORES, JSON.stringify([]));
-    }
-    if (!localStorage.getItem(STORAGE_KEYS.DUTIES)) {
-      localStorage.setItem(STORAGE_KEYS.DUTIES, JSON.stringify({}));
-    }
-    if (!localStorage.getItem(STORAGE_KEYS.ATTENDANCE)) {
-      localStorage.setItem(STORAGE_KEYS.ATTENDANCE, JSON.stringify([]));
-    }
+    try {
+      if (!localStorage.getItem(STORAGE_KEYS.ACADEMIC_SCORES)) {
+        this.safeSetStorage(STORAGE_KEYS.ACADEMIC_SCORES, JSON.stringify([]));
+      }
+      if (!localStorage.getItem(STORAGE_KEYS.DUTIES)) {
+        this.safeSetStorage(STORAGE_KEYS.DUTIES, JSON.stringify({}));
+      }
+      if (!localStorage.getItem(STORAGE_KEYS.ATTENDANCE)) {
+        this.saveAttendanceList([]);
+      }
+    } catch (e) {}
   }
 
   // Silinmiş Talebeleri Güvenle Temizleme Motoru (Silinen talebelerin listeden kalıcı olarak arındırılmasını sağlar)
@@ -249,7 +349,7 @@ class DataStore {
             }
           });
           if (attChanged) {
-            localStorage.setItem(STORAGE_KEYS.ATTENDANCE, JSON.stringify(attList));
+            this.saveAttendanceList(attList);
           }
         }
       }
@@ -747,47 +847,55 @@ class DataStore {
     const defaultStudents = (window.MANUEL_OGRENCI_LISTESI && Array.isArray(window.MANUEL_OGRENCI_LISTESI) && window.MANUEL_OGRENCI_LISTESI.length > 0)
       ? window.MANUEL_OGRENCI_LISTESI
       : SEED_STUDENTS;
-    localStorage.setItem(STORAGE_KEYS.STUDENTS, JSON.stringify(defaultStudents));
-    localStorage.setItem(STORAGE_KEYS.STAFF, JSON.stringify(DEFAULT_STAFF));
-    localStorage.setItem(STORAGE_KEYS.ATTENDANCE, JSON.stringify([]));
-    localStorage.setItem(STORAGE_KEYS.PERFORMANCE, JSON.stringify([]));
-    localStorage.setItem(STORAGE_KEYS.ACADEMIC_SCORES, JSON.stringify([]));
-    localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(DEFAULT_SETTINGS));
-    localStorage.setItem(STORAGE_KEYS.INITIALIZED, 'true');
+    this.safeSetStorage(STORAGE_KEYS.STUDENTS, JSON.stringify(defaultStudents));
+    this.safeSetStorage(STORAGE_KEYS.STAFF, JSON.stringify(DEFAULT_STAFF));
+    this.saveAttendanceList([]);
+    this.safeSetStorage(STORAGE_KEYS.PERFORMANCE, JSON.stringify([]));
+    this.safeSetStorage(STORAGE_KEYS.ACADEMIC_SCORES, JSON.stringify([]));
+    this.safeSetStorage(STORAGE_KEYS.SETTINGS, JSON.stringify(DEFAULT_SETTINGS));
+    this.safeSetStorage(STORAGE_KEYS.INITIALIZED, 'true');
   }
 
   // --- Ayarlar ---
   getSettings() {
     try {
-      const data = localStorage.getItem(STORAGE_KEYS.SETTINGS);
+      const data = this.safeGetStorage(STORAGE_KEYS.SETTINGS);
       const parsed = data ? JSON.parse(data) : {};
       const settings = { ...DEFAULT_SETTINGS, ...parsed };
+      let changed = !data;
 
       // Eğer kayıtlı kurum adı eski varsayılan ise veya boşsa Ömer Avniyel Akademi yap
       if (!settings.institutionName || settings.institutionName === 'Kurs & Etüt Öğrenci Takip Sistemi') {
         settings.institutionName = 'Ömer Avniyel Akademi';
+        changed = true;
       }
 
       // Eğer kayıtlı logo boş ise varsayılan kurs_logo.jpg kullan
       if (!settings.institutionLogo || !settings.institutionLogo.trim()) {
         settings.institutionLogo = 'kurs_logo.jpg';
+        changed = true;
       }
 
       if (!settings.adminEmail || settings.adminEmail === 'yonetici@kurs.com') {
         settings.adminEmail = 'selimbozkurt111@gmail.com';
+        changed = true;
       }
 
       if (!settings.adminPassword || !settings.adminPassword.trim()) {
         settings.adminPassword = '123';
+        changed = true;
       }
 
       if (!settings.firebaseUrl || !settings.firebaseUrl.trim()) {
         settings.firebaseUrl = 'https://oay-takip-default-rtdb.firebaseio.com';
+        changed = true;
       }
 
-      localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(settings));
+      if (changed) {
+        this.safeSetStorage(STORAGE_KEYS.SETTINGS, JSON.stringify(settings));
+      }
       return settings;
-    } catch {
+    } catch (e) {
       return DEFAULT_SETTINGS;
     }
   }
@@ -795,7 +903,7 @@ class DataStore {
   saveSettings(newSettings) {
     const current = this.getSettings();
     const merged = { ...current, ...newSettings };
-    localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(merged));
+    this.safeSetStorage(STORAGE_KEYS.SETTINGS, JSON.stringify(merged));
     if (this.isCloudEnabled()) {
       this.syncToCloud('kurs_data/settings', merged);
     }
@@ -1005,7 +1113,7 @@ class DataStore {
           }
         }
       });
-      localStorage.setItem(STORAGE_KEYS.ATTENDANCE, JSON.stringify(Array.from(attMap.values())));
+      this.saveAttendanceList(Array.from(attMap.values()));
     }
 
     // 2. Performans notlarını birleştir
@@ -1024,7 +1132,7 @@ class DataStore {
           }
         }
       });
-      localStorage.setItem(STORAGE_KEYS.PERFORMANCE, JSON.stringify(Array.from(perfMap.values())));
+      this.safeSetStorage(STORAGE_KEYS.PERFORMANCE, JSON.stringify(Array.from(perfMap.values())));
     }
 
     // 3. Takviye ders notlarını birleştir
@@ -1042,7 +1150,7 @@ class DataStore {
           }
         }
       });
-      localStorage.setItem(STORAGE_KEYS.ACADEMIC_SCORES, JSON.stringify(Array.from(acadMap.values())));
+      this.safeSetStorage(STORAGE_KEYS.ACADEMIC_SCORES, JSON.stringify(Array.from(acadMap.values())));
     }
 
     // 4. Pasif Öğrenci Sicili (CloudSync - Pasif talebeler yerelde aktifse bulut yereli ASLA ezemez!)
@@ -1053,8 +1161,8 @@ class DataStore {
     } catch (e) {}
 
     // 4. Pasiflik kavramı kaldırıldı: Her zaman boş tut ve yerelden sil
-    localStorage.removeItem(STORAGE_KEYS.PASSIVE_STUDENT_IDS);
-    localStorage.setItem(STORAGE_KEYS.PASSIVE_STUDENT_IDS, JSON.stringify({}));
+    try { localStorage.removeItem(STORAGE_KEYS.PASSIVE_STUDENT_IDS); } catch (e) {}
+    this.safeSetStorage(STORAGE_KEYS.PASSIVE_STUDENT_IDS, JSON.stringify({}));
 
     // 4b. Silinenler Sicili (CloudSync Tombstone - Silinen talebelerin cihazlar arasında hortlamasını %100 engeller)
     let currentDeletedMap = this.getDeletedStudentIds();
@@ -1070,7 +1178,7 @@ class DataStore {
         }
       });
       currentDeletedMap = mergedDeletedMap;
-      localStorage.setItem(STORAGE_KEYS.DELETED_STUDENT_IDS, JSON.stringify(mergedDeletedMap));
+      this.safeSetStorage(STORAGE_KEYS.DELETED_STUDENT_IDS, JSON.stringify(mergedDeletedMap));
 
       // Yerel hafızadaki öğrencileri de anında silinenlerden arındır
       try {
@@ -1080,7 +1188,7 @@ class DataStore {
           if (Array.isArray(parsed)) {
             const purged = parsed.filter(s => s && s.id && (!mergedDeletedMap[s.id] || !mergedDeletedMap[s.id].isDeleted));
             if (purged.length !== parsed.length) {
-              localStorage.setItem(STORAGE_KEYS.STUDENTS, JSON.stringify(purged));
+              this.safeSetStorage(STORAGE_KEYS.STUDENTS, JSON.stringify(purged));
             }
           }
         }
@@ -1091,12 +1199,12 @@ class DataStore {
     if (cloudData.custom_student_nos && typeof cloudData.custom_student_nos === 'object') {
       const localCustomNos = this.getCustomStudentNos();
       const mergedCustomNos = { ...cloudData.custom_student_nos, ...localCustomNos };
-      localStorage.setItem(STORAGE_KEYS.CUSTOM_STUDENT_NOS, JSON.stringify(mergedCustomNos));
+      this.safeSetStorage(STORAGE_KEYS.CUSTOM_STUDENT_NOS, JSON.stringify(mergedCustomNos));
     }
 
     // 4d. Eklenen onaylı talebeler havuzunu daima temiz tut (Hayalet talebelerin geri gelmesini kesin önler)
-    localStorage.removeItem('yoklama_custom_added_students_v1');
-    localStorage.setItem('yoklama_custom_added_students_v1', JSON.stringify({}));
+    try { localStorage.removeItem('yoklama_custom_added_students_v1'); } catch (e) {}
+    this.safeSetStorage('yoklama_custom_added_students_v1', JSON.stringify({}));
 
     // 5. Öğrenci listesi (Akıllı Birleştirme: Silinenleri ayıklar ve son 15 sn içindeki yerel düzenlemeleri korur)
     let cloudStudentsList = Array.isArray(cloudData.students) 
@@ -1110,11 +1218,11 @@ class DataStore {
       const validCloudStudents = cloudStudentsList.filter(s => s && s.id && !this.isStudentDeleted(s.id));
       const finalCleanList = this.deduplicateStudents(validCloudStudents, false);
 
-      localStorage.setItem(STORAGE_KEYS.STUDENTS, JSON.stringify(finalCleanList));
-      localStorage.removeItem(STORAGE_KEYS.PASSIVE_STUDENT_IDS);
-      localStorage.setItem(STORAGE_KEYS.PASSIVE_STUDENT_IDS, JSON.stringify({}));
-      localStorage.removeItem('yoklama_custom_added_students_v1');
-      localStorage.setItem('yoklama_custom_added_students_v1', JSON.stringify({}));
+      this.safeSetStorage(STORAGE_KEYS.STUDENTS, JSON.stringify(finalCleanList));
+      try { localStorage.removeItem(STORAGE_KEYS.PASSIVE_STUDENT_IDS); } catch (e) {}
+      this.safeSetStorage(STORAGE_KEYS.PASSIVE_STUDENT_IDS, JSON.stringify({}));
+      try { localStorage.removeItem('yoklama_custom_added_students_v1'); } catch (e) {}
+      this.safeSetStorage('yoklama_custom_added_students_v1', JSON.stringify({}));
 
       try {
         window.dispatchEvent(new CustomEvent('students-updated', { detail: finalCleanList }));
@@ -1124,12 +1232,12 @@ class DataStore {
     // 5. Hoca listesi
     const cloudStaff = toArray(cloudData.staff);
     if (cloudStaff.length > 0) {
-      localStorage.setItem(STORAGE_KEYS.STAFF, JSON.stringify(cloudStaff));
+      this.safeSetStorage(STORAGE_KEYS.STAFF, JSON.stringify(cloudStaff));
     }
 
     // 6. İzin kapı çıkışları
     if (cloudData.gateCheckouts && typeof cloudData.gateCheckouts === 'object') {
-      localStorage.setItem(STORAGE_KEYS.LEAVE_CHECKOUT, JSON.stringify(cloudData.gateCheckouts));
+      this.safeSetStorage(STORAGE_KEYS.LEAVE_CHECKOUT, JSON.stringify(cloudData.gateCheckouts));
     }
 
     // 6b. Cezasını Çekenler (Tamamlanan / Affedilen Cezalar)
@@ -1155,7 +1263,7 @@ class DataStore {
           });
         }
       });
-      localStorage.setItem(STORAGE_KEYS.PENALTY_CLEARED, JSON.stringify(mergedCleared));
+      this.safeSetStorage(STORAGE_KEYS.PENALTY_CLEARED, JSON.stringify(mergedCleared));
       window.dispatchEvent(new CustomEvent('penalty-cleared-updated', { detail: mergedCleared }));
     }
 
@@ -1178,7 +1286,7 @@ class DataStore {
           });
         }
       });
-      localStorage.setItem(STORAGE_KEYS.LEAVE_RETURN, JSON.stringify(mergedReturns));
+      this.safeSetStorage(STORAGE_KEYS.LEAVE_RETURN, JSON.stringify(mergedReturns));
     }
 
     // 8. Hoca Takdir / Bonus Puanları (Bulut yetkili: Silinen puanlar tüm cihazlardan ve TV'den anında kalkar)
@@ -1186,7 +1294,7 @@ class DataStore {
     const isFullCloudSnapshot = Boolean(cloudData.students || cloudData.settings || cloudData.staff);
     if (timeSinceBonusEdit >= 10000 && ('bonusPoints' in cloudData || isFullCloudSnapshot)) {
       const cloudBonus = toArray(cloudData.bonusPoints).filter(b => b && b.id);
-      localStorage.setItem(STORAGE_KEYS.BONUS_POINTS, JSON.stringify(cloudBonus));
+      this.safeSetStorage(STORAGE_KEYS.BONUS_POINTS, JSON.stringify(cloudBonus));
       window.dispatchEvent(new CustomEvent('bonus-points-updated', { detail: cloudBonus }));
     }
 
@@ -1194,14 +1302,14 @@ class DataStore {
     const timeSinceTestEdit = this._lastTestEditTime ? (Date.now() - this._lastTestEditTime) : 999999;
     if (timeSinceTestEdit >= 10000 && ('testResults' in cloudData || 'test_results' in cloudData || isFullCloudSnapshot)) {
       const cloudTests = toArray(cloudData.testResults || cloudData.test_results).filter(t => t && t.id);
-      localStorage.setItem(STORAGE_KEYS.TEST_RESULTS, JSON.stringify(cloudTests));
+      this.safeSetStorage(STORAGE_KEYS.TEST_RESULTS, JSON.stringify(cloudTests));
     }
 
     // 8c. Kurumsal Deneme Sınavları & Kazanım Analizleri (Bulut yetkili: Silinen denemeler tüm cihazlardan kalkar)
     const timeSinceMockEdit = this._lastMockExamEditTime ? (Date.now() - this._lastMockExamEditTime) : 999999;
     if (timeSinceMockEdit >= 10000 && ('mockExams' in cloudData || 'mock_exams' in cloudData || isFullCloudSnapshot)) {
       const cloudMockExams = toArray(cloudData.mockExams || cloudData.mock_exams).filter(e => e && e.id);
-      localStorage.setItem(STORAGE_KEYS.MOCK_EXAMS, JSON.stringify(cloudMockExams));
+      this.safeSetStorage(STORAGE_KEYS.MOCK_EXAMS, JSON.stringify(cloudMockExams));
       window.dispatchEvent(new CustomEvent('mock-exams-updated', { detail: cloudMockExams }));
     }
 
@@ -1209,7 +1317,7 @@ class DataStore {
     if (cloudData.settings && typeof cloudData.settings === 'object') {
       const localSettings = this.getSettings();
       const merged = { ...localSettings, ...cloudData.settings };
-      localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(merged));
+      this.safeSetStorage(STORAGE_KEYS.SETTINGS, JSON.stringify(merged));
       if (window.LeaveReturnModule && typeof window.LeaveReturnModule.refreshSettings === 'function') {
         window.LeaveReturnModule.refreshSettings();
       }
@@ -1221,7 +1329,7 @@ class DataStore {
     // 10. Canlı Excel Özel Sütunları
     const cloudCols = toArray(cloudData.customColumns || cloudData.custom_columns);
     if (cloudCols.length > 0) {
-      localStorage.setItem(STORAGE_KEYS.CUSTOM_COLUMNS, JSON.stringify(cloudCols));
+      this.safeSetStorage(STORAGE_KEYS.CUSTOM_COLUMNS, JSON.stringify(cloudCols));
     }
 
     // 11. Günün Görevlileri (Yemekçi & Müezzin)
@@ -1274,10 +1382,10 @@ class DataStore {
           merged.note = merged[todayStr].isDeleted ? '' : (merged[todayStr].note || '');
         }
 
-        localStorage.setItem(STORAGE_KEYS.DUTIES, JSON.stringify(merged));
+        this.safeSetStorage(STORAGE_KEYS.DUTIES, JSON.stringify(merged));
         window.dispatchEvent(new CustomEvent('daily-duties-updated', { detail: merged }));
       } catch (e) {
-        localStorage.setItem(STORAGE_KEYS.DUTIES, JSON.stringify(chosenDuties));
+        this.safeSetStorage(STORAGE_KEYS.DUTIES, JSON.stringify(chosenDuties));
         window.dispatchEvent(new CustomEvent('daily-duties-updated', { detail: chosenDuties }));
       }
     }
@@ -1302,8 +1410,8 @@ class DataStore {
 
       // Yerel düzenleme buluttan daha yeniyse bulutun eski verisi yereli ASLA EZEMEZ!
       if (!localUpdatedAt || !cloudUpdatedAt || new Date(cloudUpdatedAt) >= new Date(localUpdatedAt)) {
-        localStorage.setItem(STORAGE_KEYS.HADISLER, JSON.stringify(cloudHadisList));
-        localStorage.setItem('yoklama_custom_hadisler_meta_v1', JSON.stringify({
+        this.safeSetStorage(STORAGE_KEYS.HADISLER, JSON.stringify(cloudHadisList));
+        this.safeSetStorage('yoklama_custom_hadisler_meta_v1', JSON.stringify({
           list: cloudHadisList,
           updatedAt: cloudUpdatedAt || new Date().toISOString()
         }));
@@ -1314,10 +1422,10 @@ class DataStore {
     // 13. Kur'an-ı Kerim Sıfırlama Zaman Damgası Senkronizasyonu
     if (cloudData.quran_last_reset_time) {
       const cReset = new Date(cloudData.quran_last_reset_time).getTime() || 0;
-      const lResetRaw = localStorage.getItem('yoklama_quran_last_reset_time');
+      const lResetRaw = this.safeGetStorage('yoklama_quran_last_reset_time');
       const lReset = lResetRaw ? (new Date(lResetRaw).getTime() || 0) : 0;
       if (cReset > lReset) {
-        localStorage.setItem('yoklama_quran_last_reset_time', cloudData.quran_last_reset_time);
+        this.safeSetStorage('yoklama_quran_last_reset_time', cloudData.quran_last_reset_time);
       }
     }
 
@@ -1381,7 +1489,7 @@ class DataStore {
         }
       });
 
-      localStorage.setItem(STORAGE_KEYS.QURAN_TRACKER, JSON.stringify(mergedQuran));
+      this.safeSetStorage(STORAGE_KEYS.QURAN_TRACKER, JSON.stringify(mergedQuran));
       try { localStorage.setItem('yoklama_quran_tracker_backup_v1', JSON.stringify(mergedQuran)); } catch (e) {}
 
       // Eğer cihazda buluttan daha ileri okuma verisi varsa bulutu otomatik iyileştir (heal cloud)
@@ -1696,7 +1804,7 @@ class DataStore {
         });
 
         const mergedList = Array.from(attMap.values());
-        localStorage.setItem(STORAGE_KEYS.ATTENDANCE, JSON.stringify(mergedList));
+        this.saveAttendanceList(mergedList);
         window.dispatchEvent(new CustomEvent('cloud-sync-done', { detail: { attendance: mergedList } }));
       }
     } catch (e) {
@@ -2991,11 +3099,11 @@ class DataStore {
         firstName: fn || (seedMatch ? seedMatch.firstName : ''),
         lastName: ln || (seedMatch ? seedMatch.lastName : ''),
         className: cName || (seedMatch ? seedMatch.className : '5-A'),
-        school: (st.school || st.okul || matchedExisting?.school || seedMatch?.school || '-').toString().trim(),
-        seviye: (st.seviye || matchedExisting?.seviye || seedMatch?.seviye || 'Seviye 1').toString().trim(),
-        etutHocasi: (st.etutHocasi || matchedExisting?.etutHocasi || seedMatch?.etutHocasi || '').toString().trim(),
-        dahiliHoca: (st.dahiliHoca || matchedExisting?.dahiliHoca || seedMatch?.dahiliHoca || '').toString().trim(),
-        yatakhane: (st.yatakhane || st.oda || matchedExisting?.yatakhane || seedMatch?.yatakhane || '').toString().trim(),
+        school: (st.school || st.okul || (matchedExisting && matchedExisting.school) || (seedMatch && seedMatch.school) || '-').toString().trim(),
+        seviye: (st.seviye || (matchedExisting && matchedExisting.seviye) || (seedMatch && seedMatch.seviye) || 'Seviye 1').toString().trim(),
+        etutHocasi: (st.etutHocasi || (matchedExisting && matchedExisting.etutHocasi) || (seedMatch && seedMatch.etutHocasi) || '').toString().trim(),
+        dahiliHoca: (st.dahiliHoca || (matchedExisting && matchedExisting.dahiliHoca) || (seedMatch && seedMatch.dahiliHoca) || '').toString().trim(),
+        yatakhane: (st.yatakhane || st.oda || (matchedExisting && matchedExisting.yatakhane) || (seedMatch && seedMatch.yatakhane) || '').toString().trim(),
         fatherName: (st.fatherName || existingFather || '').toString().trim(),
         fatherPhone: phone,
         parentPhone: phone,
@@ -3203,7 +3311,7 @@ class DataStore {
     try {
       // 1. Yoklama kayıtlarını temizle
       const att = this.getAttendance().filter(a => a && a.studentId !== studentId);
-      localStorage.setItem(STORAGE_KEYS.ATTENDANCE, JSON.stringify(att));
+      this.saveAttendanceList(att);
       if (this.isCloudEnabled()) {
         this.syncToCloud('kurs_data/attendance', this.attendanceArrayToMap(att));
       }
@@ -3434,12 +3542,27 @@ class DataStore {
     this.saveCustomColumns(columns);
   }
 
-  // --- Yoklama İşlemleri (5 Vakit Namaz Destekli) ---
+  // --- Yoklama İşlemleri (5 Vakit Namaz Destekli & RAM Önbellekli) ---
   getAttendance() {
+    if (Array.isArray(this._attendanceCache)) {
+      return this._attendanceCache;
+    }
     try {
-      const data = localStorage.getItem(STORAGE_KEYS.ATTENDANCE);
-      return data ? JSON.parse(data) : [];
-    } catch {
+      const data = this.safeGetStorage(STORAGE_KEYS.ATTENDANCE);
+      const parsed = data ? JSON.parse(data) : [];
+      const expanded = Array.isArray(parsed) ? parsed.filter(Boolean).map(a => {
+        const cat = a.category || 'namaz';
+        const sub = cat === 'namaz' ? (a.prayerTime || 'Sabah') : (a.subType || cat);
+        if (!a.id && a.studentId && a.date) {
+          a.id = `att_${cat}_${a.studentId}_${a.date}_${sub}`;
+        }
+        if (!a.category) a.category = cat;
+        return a;
+      }) : [];
+      this._attendanceCache = expanded;
+      return expanded;
+    } catch (e) {
+      this._attendanceCache = [];
       return [];
     }
   }
@@ -3674,7 +3797,7 @@ class DataStore {
     } else {
       all.push(finalRec);
     }
-    localStorage.setItem(STORAGE_KEYS.ATTENDANCE, JSON.stringify(all));
+    this.saveAttendanceList(all);
     if (this.isCloudEnabled()) {
       const safeKey = this.makeSafeFirebaseKey(finalRec.id);
       this.patchToCloud('kurs_data/attendance', { [safeKey]: finalRec });
@@ -3713,7 +3836,7 @@ class DataStore {
       }
       cloudPatch[this.makeSafeFirebaseKey(finalRec.id)] = finalRec;
     });
-    localStorage.setItem(STORAGE_KEYS.ATTENDANCE, JSON.stringify(all));
+    this.saveAttendanceList(all);
     if (this.isCloudEnabled() && Object.keys(cloudPatch).length > 0) {
       this.patchToCloud('kurs_data/attendance', cloudPatch);
     }
@@ -3954,7 +4077,7 @@ class DataStore {
       });
     });
 
-    localStorage.setItem(STORAGE_KEYS.ATTENDANCE, JSON.stringify(records));
+    this.saveAttendanceList(records);
   }
 
   // --- Performans İşlemleri ---
@@ -4263,7 +4386,7 @@ class DataStore {
     const perfs = this.getPerformanceForStudent(studentId);
     let avgScore = 0;
     if (perfs.length > 0) {
-      avgScore = Math.round(perfs.reduce((sum, p) => sum + (p.criteria?.score || 0), 0) / perfs.length);
+      avgScore = Math.round(perfs.reduce((sum, p) => sum + ((p.criteria && p.criteria.score) || 0), 0) / perfs.length);
     }
     return { totalDays, counts, attendanceRate, avgScore, perfCount: perfs.length };
   }
@@ -4643,7 +4766,7 @@ class DataStore {
       });
 
       // En çok telafisi olandan en aza doğru sırala
-      penalizedStudents.sort((a, b) => (b.report?.penaltyMinutes || 0) - (a.report?.penaltyMinutes || 0));
+      penalizedStudents.sort((a, b) => ((b.report && b.report.penaltyMinutes) || 0) - ((a.report && a.report.penaltyMinutes) || 0));
 
       return {
         weekKey,
@@ -4710,7 +4833,8 @@ class DataStore {
 
     // 1. Verilen weekKey altında doğrudan kontrol
     if (weekKey && all[weekKey] && typeof all[weekKey] === 'object') {
-      const entry = all[weekKey][stId] ?? (stNo ? all[weekKey][stNo] : null);
+      const rawEntry1 = all[weekKey][stId];
+      const entry = (rawEntry1 !== undefined && rawEntry1 !== null) ? rawEntry1 : (stNo ? all[weekKey][stNo] : null);
       if (entry !== undefined && entry !== null) {
         if (entry === true) {
           return { cleared: true, waivedMinutes: 99999, isFullyCleared: true, isPartiallyCleared: false, note: 'Telafisini tamamladı' };
@@ -4743,7 +4867,8 @@ class DataStore {
     if (!isNaN(targetTime)) {
       for (const [wKey, weekEntries] of Object.entries(all)) {
         if (wKey === weekKey || !weekEntries || typeof weekEntries !== 'object') continue;
-        const entry = weekEntries[stId] ?? (stNo ? weekEntries[stNo] : null);
+        const rawEntry2 = weekEntries[stId];
+        const entry = (rawEntry2 !== undefined && rawEntry2 !== null) ? rawEntry2 : (stNo ? weekEntries[stNo] : null);
         if (entry === undefined || entry === null) continue;
 
         const wDate = wKey.replace('week_', '');

@@ -810,9 +810,9 @@ window.OMRScanner = {
     const selectedClass = classSelect ? classSelect.value : 'ALL';
     const totalQ = Math.max(1, parseInt(qCountInput ? qCountInput.value : '20', 10) || 20);
     const defaultBooklet = bookletSelect ? bookletSelect.value : 'EMPTY';
-    const customSubject = subjectInput ? subjectInput.value.trim() : (window.TestResultsModule?.testMeta?.subject || 'Matematik');
-    const customTitle = titleInput ? titleInput.value.trim() : (window.TestResultsModule?.testMeta?.title || 'Haftalık Etüt Tarama Testi');
-    const customTopic = topicInput ? topicInput.value.trim() : (window.TestResultsModule?.testMeta?.topic || '');
+    const customSubject = subjectInput ? subjectInput.value.trim() : ((window.TestResultsModule && window.TestResultsModule.testMeta && window.TestResultsModule.testMeta.subject) || 'Matematik');
+    const customTitle = titleInput ? titleInput.value.trim() : ((window.TestResultsModule && window.TestResultsModule.testMeta && window.TestResultsModule.testMeta.title) || 'Haftalık Etüt Tarama Testi');
+    const customTopic = topicInput ? topicInput.value.trim() : ((window.TestResultsModule && window.TestResultsModule.testMeta && window.TestResultsModule.testMeta.topic) || '');
 
     // TestResultsModule meta verisini de anında senkronize et
     if (window.TestResultsModule && window.TestResultsModule.testMeta) {

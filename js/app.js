@@ -366,8 +366,8 @@ window.App = {
     }
 
     this.currentSession = session;
-    sessionStorage.setItem('yoklama_active_session', JSON.stringify(session));
-    localStorage.setItem('yoklama_active_session', JSON.stringify(session));
+    try { sessionStorage.setItem('yoklama_active_session', JSON.stringify(session)); } catch (e) {}
+    try { localStorage.setItem('yoklama_active_session', JSON.stringify(session)); } catch (e) {}
 
     if (session.role === 'superadmin' || session.staffId === 'admin_root') {
       this.activeTab = 'ogrenciler';
@@ -503,8 +503,8 @@ window.App = {
     }
 
     this.currentSession = res.session;
-    sessionStorage.setItem('yoklama_active_session', JSON.stringify(res.session));
-    localStorage.setItem('yoklama_active_session', JSON.stringify(res.session));
+    try { sessionStorage.setItem('yoklama_active_session', JSON.stringify(res.session)); } catch (e) {}
+    try { localStorage.setItem('yoklama_active_session', JSON.stringify(res.session)); } catch (e) {}
     this.loginMode = 'user';
     this.otpStep = 'password';
     this.lastGeneratedAdminOtp = '';
@@ -1247,7 +1247,7 @@ window.App = {
 
     const classes = (window.Store && typeof window.Store.getClasses === 'function') ? window.Store.getClasses() : [];
     const today = new Date().toISOString().split('T')[0];
-    const hocaName = this.currentSession?.name || this.currentSession?.user?.fullName || 'Nöbetçi Hoca';
+    const hocaName = (this.currentSession && (this.currentSession.name || (this.currentSession.user && this.currentSession.user.fullName))) || 'Nöbetçi Hoca';
     
     const allBonus = (window.Store && typeof window.Store.getAllBonusPoints === 'function') ? window.Store.getAllBonusPoints() : [];
     const recentDemerits = allBonus.filter(b => Number(b.points) < 0).slice(-6).reverse();
@@ -1463,8 +1463,10 @@ window.App = {
   },
 
   filterDemeritStudents() {
-    const classFilter = document.getElementById('demerit-class-filter')?.value || 'ALL';
-    const searchVal = (document.getElementById('demerit-search-input')?.value || '').trim();
+    const _demClsEl = document.getElementById('demerit-class-filter');
+    const _demSrcEl = document.getElementById('demerit-search-input');
+    const classFilter = (_demClsEl && _demClsEl.value) || 'ALL';
+    const searchVal = ((_demSrcEl && _demSrcEl.value) || '').trim();
     const select = document.getElementById('demerit-student-select');
     if (!select) return;
 
@@ -1540,9 +1542,12 @@ window.App = {
     if (isNaN(pts) || pts === 0) pts = -10;
     if (pts > 0) pts = -Math.abs(pts);
 
-    const reason = (document.getElementById('demerit-reason-input')?.value || '').trim() || 'Kusur & İntizamsızlık';
-    const hoca = (document.getElementById('demerit-hoca-input')?.value || '').trim() || (this.currentSession?.name || 'Eğitmen');
-    const date = document.getElementById('demerit-date-input')?.value || new Date().toISOString().split('T')[0];
+    const _rEl = document.getElementById('demerit-reason-input');
+    const _hEl = document.getElementById('demerit-hoca-input');
+    const _dEl = document.getElementById('demerit-date-input');
+    const reason = ((_rEl && _rEl.value) || '').trim() || 'Kusur & İntizamsızlık';
+    const hoca = ((_hEl && _hEl.value) || '').trim() || ((this.currentSession && this.currentSession.name) || 'Eğitmen');
+    const date = (_dEl && _dEl.value) || ((window.Store && window.Store.getTodayDate) ? window.Store.getTodayDate() : new Date().toLocaleDateString('en-CA'));
 
     const student = window.Store.getStudentById(studentId);
     if (!student) {
@@ -1813,7 +1818,7 @@ window.App = {
                 class="w-full py-2.5 px-4 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 text-xs font-black border-2 border-amber-300 transition flex items-center justify-center gap-2 cursor-pointer shadow-sm active:scale-95"
                 title="Yeni özellikleri göremiyorsanız önbelleği temizleyip sayfayı yeniler">
                 <span class="text-sm">🔄</span>
-                <span>Sistemi & Önbelleği Sıfırla (v10.52)</span>
+                <span>Sistemi & Önbelleği Sıfırla (v10.53)</span>
               </button>
             </div>
           </div>
@@ -2494,7 +2499,7 @@ window.App = {
           </button>
 
           <!-- Seçenek 2: Bilgisayarımdan Dosya Seç (Cihazdaki Excel/CSV) -->
-          <button type="button" onclick="document.getElementById('sync-source-modal').remove(); document.getElementById('manual-file-input-direct')?.click();"
+          <button type="button" onclick="var _m=document.getElementById('sync-source-modal'); if(_m)_m.remove(); var _fi=document.getElementById('manual-file-input-direct'); if(_fi)_fi.click();"
             class="w-full p-4 rounded-2xl bg-gradient-to-r from-emerald-50 to-teal-50 hover:from-emerald-100 hover:to-teal-100 border-2 border-emerald-400 text-left transition flex items-center justify-between group cursor-pointer active:scale-98 shadow-xs">
             <div class="flex items-start gap-3">
               <span class="text-2xl mt-0.5">📂</span>
@@ -2513,10 +2518,10 @@ window.App = {
 
           <!-- Sürükle Bırak Alanı -->
           <div id="modal-drag-drop-zone"
-            onclick="document.getElementById('manual-file-input-direct')?.click();"
+            onclick="var _fi=document.getElementById('manual-file-input-direct'); if(_fi)_fi.click();"
             ondragover="event.preventDefault(); this.classList.add('border-emerald-500', 'bg-emerald-100/60');"
             ondragleave="this.classList.remove('border-emerald-500', 'bg-emerald-100/60');"
-            ondrop="event.preventDefault(); this.classList.remove('border-emerald-500', 'bg-emerald-100/60'); document.getElementById('sync-source-modal')?.remove(); window.App.handleFileDrop(event);"
+            ondrop="event.preventDefault(); this.classList.remove('border-emerald-500', 'bg-emerald-100/60'); var _m=document.getElementById('sync-source-modal'); if(_m)_m.remove(); window.App.handleFileDrop(event);"
             class="border-2 border-dashed border-emerald-300 rounded-2xl p-3 text-center bg-emerald-50/40 hover:bg-emerald-50/80 transition cursor-pointer flex items-center justify-center gap-3">
             <span class="text-2xl">🖱️</span>
             <div class="text-left">
