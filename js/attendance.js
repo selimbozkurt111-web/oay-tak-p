@@ -11,6 +11,7 @@ window.AttendanceModule = {
   currentDate: (window.Store && typeof window.Store.getTodayDate === 'function') ? window.Store.getTodayDate() : new Date().toLocaleDateString('en-CA'),
   currentPrayer: 'Sabah',
   selectedClasses: [], // Boş ise 'Tüm Sınıflar'
+  selectedRooms: [],   // Yatak yoklamasında çoklu oda filtresi (Boş ise 'Tüm Odalar')
   currentHoca: 'ALL',
   searchQuery: '',
   statusFilter: 'ALL', // 'ALL' | 'YOK' | 'VAR' | 'GEC' | 'TAKKESIZ' | 'IZINLI'
@@ -149,6 +150,77 @@ window.AttendanceModule = {
 
   toggleAllClasses() {
     this.selectedClasses = [];
+    this.renderView();
+  },
+
+  // Yatak Odası Filtreleme Metodları (Çoklu Oda & Kat Seçimi)
+  getAvailableRooms() {
+    const allStudents = (window.Store && typeof window.Store.getStudents === 'function')
+      ? window.Store.getStudents()
+      : [];
+    const roomCounts = new Map();
+    let emptyCount = 0;
+
+    allStudents.forEach(s => {
+      if (!s) return;
+      const room = (s.yatakhane || '').toString().trim();
+      if (room) {
+        roomCounts.set(room, (roomCounts.get(room) || 0) + 1);
+      } else {
+        emptyCount++;
+      }
+    });
+
+    const rooms = Array.from(roomCounts.entries())
+      .map(([name, count]) => {
+        const numMatch = name.match(/(\d+)/);
+        const num = numMatch ? parseInt(numMatch[1], 10) : 99999;
+        const floor = (numMatch && numMatch[1].length >= 3) ? numMatch[1].charAt(0) : null;
+        return { name, count, num, floor };
+      })
+      .sort((a, b) => {
+        if (a.num !== b.num) return a.num - b.num;
+        return a.name.localeCompare(b.name, 'tr', { numeric: true });
+      });
+
+    if (emptyCount > 0) {
+      rooms.push({ name: '__EMPTY__', label: 'Odasız / Belirtilmemiş', count: emptyCount, num: 999999, floor: null });
+    }
+    return rooms;
+  },
+
+  toggleRoom(roomName) {
+    if (!this.selectedRooms) this.selectedRooms = [];
+    if (this.selectedRooms.includes(roomName)) {
+      this.selectedRooms = this.selectedRooms.filter(r => r !== roomName);
+    } else {
+      this.selectedRooms.push(roomName);
+    }
+    this.renderView();
+  },
+
+  toggleFloorRooms(floorDigit) {
+    if (!this.selectedRooms) this.selectedRooms = [];
+    const floorRooms = this.getAvailableRooms()
+      .filter(r => r.floor === String(floorDigit))
+      .map(r => r.name);
+    if (floorRooms.length === 0) return;
+
+    const allSelected = floorRooms.every(r => this.selectedRooms.includes(r));
+    if (allSelected) {
+      this.selectedRooms = this.selectedRooms.filter(r => !floorRooms.includes(r));
+    } else {
+      floorRooms.forEach(r => {
+        if (!this.selectedRooms.includes(r)) {
+          this.selectedRooms.push(r);
+        }
+      });
+    }
+    this.renderView();
+  },
+
+  toggleAllRooms() {
+    this.selectedRooms = [];
     this.renderView();
   },
 
@@ -449,6 +521,14 @@ window.AttendanceModule = {
       students = students.filter(s => this.selectedClasses.includes(s.className));
     }
 
+    if (this.currentCategory === 'yatak' && this.selectedRooms && this.selectedRooms.length > 0) {
+      students = students.filter(s => {
+        const room = (s.yatakhane || '').toString().trim();
+        if (!room) return this.selectedRooms.includes('__EMPTY__');
+        return this.selectedRooms.includes(room);
+      });
+    }
+
     if (this.currentHoca !== 'ALL') {
       students = students.filter(s => s.etutHocasi === this.currentHoca || s.dahiliHoca === this.currentHoca);
     }
@@ -467,6 +547,29 @@ window.AttendanceModule = {
              (s.className && s.className.toLowerCase().includes(this.searchQuery)) ||
              (s.yatakhane && s.yatakhane.toLowerCase().includes(this.searchQuery)))
       );
+    }
+
+    // Yatak yoklamasında önce oda numarasına göre sırala (Oda 101 ➔ Oda 405), ardından sınıf & isim
+    if (this.currentCategory === 'yatak') {
+      students.sort((a, b) => {
+        const rA = (a && a.yatakhane ? a.yatakhane.toString().trim() : '');
+        const rB = (b && b.yatakhane ? b.yatakhane.toString().trim() : '');
+        if (rA && !rB) return -1;
+        if (!rA && rB) return 1;
+        if (rA !== rB) {
+          const mA = rA.match(/(\d+)/);
+          const mB = rB.match(/(\d+)/);
+          const nA = mA ? parseInt(mA[1], 10) : 99999;
+          const nB = mB ? parseInt(mB[1], 10) : 99999;
+          if (nA !== nB) return nA - nB;
+          const cmpR = rA.localeCompare(rB, 'tr', { numeric: true });
+          if (cmpR !== 0) return cmpR;
+        }
+        const nameA = `${(a.firstName || '').trim()} ${(a.lastName || '').trim()}`.trim();
+        const nameB = `${(b.firstName || '').trim()} ${(b.lastName || '').trim()}`.trim();
+        return nameA.localeCompare(nameB, 'tr', { sensitivity: 'base' });
+      });
+      return students;
     }
 
     // Sınıf ve Şubelerine göre sıralama (5-A ➔ 8-B), şube içinde okul no ve isim sırası
@@ -1236,8 +1339,79 @@ window.AttendanceModule = {
             </div>
           ` : ''}
 
-          <!-- Alt Satır: Çoklu Sınıf Filtresi & Arama -->
+          <!-- Alt Satır: Yatak Odası Filtresi (Yatak Yoklaması) & Çoklu Sınıf Filtresi & Arama -->
           <div class="space-y-3 pt-1">
+            ${this.currentCategory === 'yatak' ? (() => {
+              const rooms = this.getAvailableRooms();
+              const totalActiveCount = rooms.reduce((acc, r) => acc + r.count, 0);
+              const floors = [...new Set(rooms.map(r => r.floor).filter(Boolean))].sort();
+              const selRooms = this.selectedRooms || [];
+              return `
+                <div class="p-3 bg-indigo-50/60 rounded-2xl border border-indigo-200/80 space-y-2.5">
+                  <div class="text-[11px] font-black text-indigo-900 uppercase tracking-wider flex flex-wrap items-center justify-between gap-2">
+                    <span class="flex items-center gap-1.5">
+                      <span>🛏️</span>
+                      <span>YATAK ODASI NUMARASI FİLTRESİ (1'den Fazla Seçebilirsiniz):</span>
+                    </span>
+                    ${selRooms.length > 0 ? `
+                      <span class="text-indigo-700 font-bold cursor-pointer hover:underline" onclick="window.AttendanceModule.toggleAllRooms()">
+                        ✕ Oda Filtresini Temizle (${selRooms.length} Oda)
+                      </span>
+                    ` : ''}
+                  </div>
+
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <button type="button" onclick="window.AttendanceModule.toggleAllRooms()"
+                      class="px-3 py-1.5 rounded-xl text-xs font-black transition cursor-pointer ${
+                        selRooms.length === 0
+                          ? 'bg-indigo-700 text-white shadow-sm'
+                          : 'bg-white text-indigo-900 border border-indigo-200 hover:bg-indigo-100'
+                      }">
+                      Tüm Odalar (${totalActiveCount})
+                    </button>
+
+                    ${floors.length > 1 ? floors.map(fl => {
+                      const flRooms = rooms.filter(r => r.floor === fl).map(r => r.name);
+                      const isFlSelected = flRooms.length > 0 && flRooms.every(r => selRooms.includes(r));
+                      return `
+                        <button type="button" onclick="window.AttendanceModule.toggleFloorRooms('${fl}')"
+                          class="px-2.5 py-1.5 rounded-xl text-[11px] font-black transition border cursor-pointer ${
+                            isFlSelected
+                              ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
+                              : 'bg-indigo-100/80 text-indigo-900 border-indigo-200 hover:bg-indigo-200/80'
+                          }"
+                          title="${fl}. Kattaki tüm odaları seç/kaldır">
+                          🏢 ${fl}. Kat
+                        </button>
+                      `;
+                    }).join('') : ''}
+                  </div>
+
+                  <div class="flex flex-wrap items-center gap-1.5 pt-1 border-t border-indigo-200/60">
+                    ${rooms.map(r => {
+                      const isChecked = selRooms.includes(r.name);
+                      const safeVal = r.name.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+                      const displayLabel = r.label || r.name;
+                      return `
+                        <button type="button" onclick="window.AttendanceModule.toggleRoom('${safeVal}')"
+                          class="px-2.5 py-1.5 rounded-xl text-xs font-black transition border flex items-center gap-1 cursor-pointer ${
+                            isChecked
+                              ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                              : 'bg-white text-slate-800 border-indigo-200/80 hover:bg-indigo-50'
+                          }">
+                          <span>${isChecked ? '✓' : '🛏️'}</span>
+                          <span>${displayLabel}</span>
+                          <span class="text-[10px] px-1.5 py-0.2 rounded-full ${
+                            isChecked ? 'bg-white/25 text-white' : 'bg-indigo-50 text-indigo-700'
+                          }">${r.count}</span>
+                        </button>
+                      `;
+                    }).join('')}
+                  </div>
+                </div>
+              `;
+            })() : ''}
+
             <div>
               <div class="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-2 flex items-center justify-between">
                 <span>SINIF FİLTRESİ (1'den Fazla Seçebilirsiniz):</span>
@@ -1444,12 +1618,20 @@ window.AttendanceModule = {
       container.innerHTML = `
         <div class="py-12 text-center text-slate-400 text-sm font-semibold space-y-2">
           <div>Seçilen kriter ve duruma uygun öğrenci bulunamadı.</div>
-          ${this.statusFilter !== 'ALL' ? `
-            <button type="button" onclick="window.AttendanceModule.setStatusFilter('ALL')"
-              class="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-black transition cursor-pointer">
-              Tüm Talebeleri Göster
-            </button>
-          ` : ''}
+          <div class="flex items-center justify-center gap-2 flex-wrap">
+            ${this.currentCategory === 'yatak' && this.selectedRooms && this.selectedRooms.length > 0 ? `
+              <button type="button" onclick="window.AttendanceModule.toggleAllRooms()"
+                class="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black transition cursor-pointer">
+                🛏️ Tüm Odaları Göster
+              </button>
+            ` : ''}
+            ${this.statusFilter !== 'ALL' ? `
+              <button type="button" onclick="window.AttendanceModule.setStatusFilter('ALL')"
+                class="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-black transition cursor-pointer">
+                Tüm Talebeleri Göster
+              </button>
+            ` : ''}
+          </div>
         </div>
       `;
       return;
