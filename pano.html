@@ -9,10 +9,10 @@
   <title>Ömer Avniyel Akademi • Canlı TV Panosu</title>
   <meta name="description" content="Ömer Avniyel Akademi Canlı TV Bilgi ve Duyuru Panosu">
 
-  <!-- OTOMATİK ÖNBELLEK SIFIRLAYICI & ZORLA YENİ SÜRÜM MOTORU (v10.50 - TAM SENKRONİZASYON & SAAT DİLİMİ DÜZELTMESİ) -->
+  <!-- OTOMATİK ÖNBELLEK SIFIRLAYICI & ZORLA YENİ SÜRÜM MOTORU (v10.51 - TÜM CİHAZ & TV ANLIK EŞİTLEME) -->
   <script>
     (function() {
-      var CURRENT_BUILD = '20261208_v10.50_FULL_AUDIT_FIX';
+      var CURRENT_BUILD = '20261221_v10.51_SYNC_LOCK';
       var savedBuild = localStorage.getItem('oay_pano_build_version');
 
       window.forcePurgePanoCache = function() {
@@ -318,16 +318,16 @@
   <div class="fixed bottom-8 right-3 z-40 opacity-60 hover:opacity-100 transition-opacity">
     <button type="button" onclick="window.forcePurgePanoCache()" 
       class="px-2.5 py-1 rounded-xl bg-slate-900/90 text-amber-400 hover:text-amber-300 border border-amber-500/50 text-[10px] font-black shadow-lg flex items-center gap-1 cursor-pointer">
-      <span>🔄</span> <span>Panoyu & Önbelleği Yenile (v10.50)</span>
+      <span>🔄</span> <span>Panoyu & Önbelleği Yenile (v10.51)</span>
     </button>
   </div>
 
-  <!-- Hadis Veritabanı, Manuel Talebe Verisi, Store, Leaderboard ve Kur'an Hatim Modülleri (v10.50) -->
-  <script src="js/ogrenciler-data.js?v=10.50"></script>
-  <script src="js/hadisler.js?v=10.50"></script>
-  <script src="js/store.js?v=10.50"></script>
-  <script src="js/leaderboard.js?v=10.50"></script>
-  <script src="js/quran-tracker.js?v=10.50"></script>
+  <!-- Hadis Veritabanı, Manuel Talebe Verisi, Store, Leaderboard ve Kur'an Hatim Modülleri (v10.51) -->
+  <script src="js/ogrenciler-data.js?v=10.51"></script>
+  <script src="js/hadisler.js?v=10.51"></script>
+  <script src="js/store.js?v=10.51"></script>
+  <script src="js/leaderboard.js?v=10.51"></script>
+  <script src="js/quran-tracker.js?v=10.51"></script>
 
   <!-- Pano TV Yönetim Motoru (v7.0 - Kesintisiz Kalp Atışı & Donmayan Sayaç) -->
   <script>
@@ -473,11 +473,14 @@
           this.fitSlideToScreen();
         });
 
-        // TV / Ekran uyku modundan çıktığında sayaç motorunu anında canlandır
+        // TV / Ekran uyku modundan çıktığında sayaç motorunu canlandır ve buluttan taze veri çek
         document.addEventListener('visibilitychange', () => {
           if (!document.hidden && this.isAuthorized()) {
             this.slideStartTime = Date.now();
             this.startTimerLoop();
+            if (window.Store && window.Store.isCloudEnabled()) {
+              window.Store.syncFromCloud().catch(() => {});
+            }
           }
         });
 
@@ -488,18 +491,36 @@
             if (this._refreshDebounce) clearTimeout(this._refreshDebounce);
             this._refreshDebounce = setTimeout(() => {
               try { 
-                if (window.Store && typeof window.Store.getDailyDuties === 'function') {
-                  this.updateTickerWithDuties(window.Store.getDailyDuties());
+                if (window.Store) {
+                  if (typeof window.Store.getDailyDuties === 'function') {
+                    this.updateTickerWithDuties(window.Store.getDailyDuties(this.getTodayDate()));
+                  }
+                  if (typeof window.Store.getSettings === 'function') {
+                    const stg = window.Store.getSettings();
+                    const nameEl = document.getElementById('pano-inst-name');
+                    if (nameEl && stg.institutionName) nameEl.textContent = stg.institutionName;
+                    const logoEl = document.getElementById('pano-logo');
+                    if (logoEl && stg.institutionLogo && logoEl.getAttribute('src') !== stg.institutionLogo) {
+                      logoEl.src = stg.institutionLogo;
+                    }
+                  }
+                }
+                const statusEl = document.getElementById('sync-status');
+                if (statusEl) {
+                  const now = new Date().toLocaleTimeString('tr-TR');
+                  statusEl.textContent = `🟢 Canlı Eşitlendi (${now})`;
                 }
                 this.renderCurrentSlide(); 
               } catch (e) {}
-            }, 300);
+            }, 250);
           }
         };
         window.addEventListener('cloud-sync-done', refreshCurrent);
         window.addEventListener('quran-tracker-updated', refreshCurrent);
         window.addEventListener('students-updated', refreshCurrent);
         window.addEventListener('student-deleted', refreshCurrent);
+        window.addEventListener('bonus-points-updated', refreshCurrent);
+        window.addEventListener('mock-exams-updated', refreshCurrent);
         window.addEventListener('daily-duties-updated', () => {
           const duties = (window.Store && typeof window.Store.getDailyDuties === 'function')
             ? window.Store.getDailyDuties(this.getTodayDate())
@@ -545,7 +566,7 @@
         this.slideStartTime = Date.now();
         this.slideSecondsLeft = this.slideSecondsDuration;
 
-        // Firebase canlı senkronizasyon (her 45 saniyede bir, sessiz arka plan)
+        // Firebase canlı senkronizasyon (Anlık SSE + her 20 saniyede bir yedek tam eşitleme)
         if (window.Store && window.Store.isCloudEnabled()) {
           window.Store.syncFromCloud().then(() => {
             this.invalidateCache();
@@ -562,13 +583,13 @@
                 const statusEl = document.getElementById('sync-status');
                 if (statusEl) {
                   const now = new Date().toLocaleTimeString('tr-TR');
-                  statusEl.textContent = `🟢 Güncellendi (${now})`;
+                  statusEl.textContent = `🟢 Canlı Eşitlendi (${now})`;
                 }
                 if (this.isAuthorized()) {
                   try { this.renderCurrentSlide(); } catch (e) {}
                 }
               }).catch(() => {});
-            }, 45000);
+            }, 20000);
           }
         }
 

@@ -1181,55 +1181,28 @@ class DataStore {
       localStorage.setItem(STORAGE_KEYS.LEAVE_RETURN, JSON.stringify(mergedReturns));
     }
 
-    // 8. Hoca Takdir / Bonus Puanları (ID bazlı akıllı birleştirme)
-    const cloudBonus = toArray(cloudData.bonusPoints);
-    if (cloudBonus.length > 0) {
-      const localBonus = this.getAllBonusPoints();
-      const bonusMap = new Map();
-      localBonus.forEach(b => { if (b && b.id) bonusMap.set(b.id, b); });
-      cloudBonus.forEach(b => {
-        if (b && b.id) {
-          const existing = bonusMap.get(b.id);
-          if (!existing || (b.createdAt && (!existing.createdAt || new Date(b.createdAt) >= new Date(existing.createdAt)))) {
-            bonusMap.set(b.id, b);
-          }
-        }
-      });
-      localStorage.setItem(STORAGE_KEYS.BONUS_POINTS, JSON.stringify(Array.from(bonusMap.values())));
+    // 8. Hoca Takdir / Bonus Puanları (Bulut yetkili: Silinen puanlar tüm cihazlardan ve TV'den anında kalkar)
+    const timeSinceBonusEdit = this._lastBonusEditTime ? (Date.now() - this._lastBonusEditTime) : 999999;
+    const isFullCloudSnapshot = Boolean(cloudData.students || cloudData.settings || cloudData.staff);
+    if (timeSinceBonusEdit >= 10000 && ('bonusPoints' in cloudData || isFullCloudSnapshot)) {
+      const cloudBonus = toArray(cloudData.bonusPoints).filter(b => b && b.id);
+      localStorage.setItem(STORAGE_KEYS.BONUS_POINTS, JSON.stringify(cloudBonus));
+      window.dispatchEvent(new CustomEvent('bonus-points-updated', { detail: cloudBonus }));
     }
 
-    // 8b. Haftalık Test Neticeleri
-    const cloudTests = toArray(cloudData.testResults || cloudData.test_results);
-    if (cloudTests.length > 0) {
-      const localTests = this.getTestResults();
-      const testMap = new Map();
-      localTests.forEach(t => { if (t && t.id) testMap.set(t.id, t); });
-      cloudTests.forEach(t => {
-        if (t && t.id) {
-          const existing = testMap.get(t.id);
-          if (!existing || (t.updatedAt && (!existing.updatedAt || new Date(t.updatedAt) >= new Date(existing.updatedAt)))) {
-            testMap.set(t.id, t);
-          }
-        }
-      });
-      localStorage.setItem(STORAGE_KEYS.TEST_RESULTS, JSON.stringify(Array.from(testMap.values())));
+    // 8b. Haftalık Test Neticeleri (Bulut yetkili: Silinen testler tüm cihazlardan anında kalkar)
+    const timeSinceTestEdit = this._lastTestEditTime ? (Date.now() - this._lastTestEditTime) : 999999;
+    if (timeSinceTestEdit >= 10000 && ('testResults' in cloudData || 'test_results' in cloudData || isFullCloudSnapshot)) {
+      const cloudTests = toArray(cloudData.testResults || cloudData.test_results).filter(t => t && t.id);
+      localStorage.setItem(STORAGE_KEYS.TEST_RESULTS, JSON.stringify(cloudTests));
     }
 
-    // 8c. Kurumsal Deneme Sınavları & Kazanım Analizleri (Mock Exams)
-    const cloudMockExams = toArray(cloudData.mockExams || cloudData.mock_exams);
-    if (cloudMockExams.length > 0) {
-      const localExams = this.getMockExams();
-      const examMap = new Map();
-      localExams.forEach(e => { if (e && e.id) examMap.set(e.id, e); });
-      cloudMockExams.forEach(e => {
-        if (e && e.id) {
-          const existing = examMap.get(e.id);
-          if (!existing || (e.updatedAt && (!existing.updatedAt || new Date(e.updatedAt) >= new Date(existing.updatedAt)))) {
-            examMap.set(e.id, e);
-          }
-        }
-      });
-      localStorage.setItem(STORAGE_KEYS.MOCK_EXAMS, JSON.stringify(Array.from(examMap.values())));
+    // 8c. Kurumsal Deneme Sınavları & Kazanım Analizleri (Bulut yetkili: Silinen denemeler tüm cihazlardan kalkar)
+    const timeSinceMockEdit = this._lastMockExamEditTime ? (Date.now() - this._lastMockExamEditTime) : 999999;
+    if (timeSinceMockEdit >= 10000 && ('mockExams' in cloudData || 'mock_exams' in cloudData || isFullCloudSnapshot)) {
+      const cloudMockExams = toArray(cloudData.mockExams || cloudData.mock_exams).filter(e => e && e.id);
+      localStorage.setItem(STORAGE_KEYS.MOCK_EXAMS, JSON.stringify(cloudMockExams));
+      window.dispatchEvent(new CustomEvent('mock-exams-updated', { detail: cloudMockExams }));
     }
 
     // 9. Ayarlar (Tarih, Pazar/Pazartesi saatleri vb. ortak ayarlar)
@@ -1606,6 +1579,42 @@ class DataStore {
             }
           } else if (path.startsWith('attendance')) {
             this.handleRealtimeAttendance(path, data);
+          } else if (path.startsWith('bonusPoints')) {
+            const timeSinceBonus = this._lastBonusEditTime ? (Date.now() - this._lastBonusEditTime) : 999999;
+            if (timeSinceBonus >= 5000 && path === 'bonusPoints') {
+              const list = !data ? [] : (Array.isArray(data) ? data.filter(Boolean) : (typeof data === 'object' ? Object.values(data).filter(Boolean) : []));
+              localStorage.setItem(STORAGE_KEYS.BONUS_POINTS, JSON.stringify(list));
+              window.dispatchEvent(new CustomEvent('bonus-points-updated', { detail: list }));
+              window.dispatchEvent(new CustomEvent('cloud-sync-done', { detail: { bonusPoints: list } }));
+            } else if (path !== 'bonusPoints') {
+              this.syncFromCloud();
+            }
+          } else if (path.startsWith('testResults') || path.startsWith('test_results')) {
+            const timeSinceTest = this._lastTestEditTime ? (Date.now() - this._lastTestEditTime) : 999999;
+            if (timeSinceTest >= 5000 && (path === 'testResults' || path === 'test_results')) {
+              const list = !data ? [] : (Array.isArray(data) ? data.filter(Boolean) : (typeof data === 'object' ? Object.values(data).filter(Boolean) : []));
+              localStorage.setItem(STORAGE_KEYS.TEST_RESULTS, JSON.stringify(list));
+              window.dispatchEvent(new CustomEvent('cloud-sync-done', { detail: { testResults: list } }));
+            } else if (path !== 'testResults' && path !== 'test_results') {
+              this.syncFromCloud();
+            }
+          } else if (path.startsWith('mockExams') || path.startsWith('mock_exams')) {
+            const timeSinceMock = this._lastMockExamEditTime ? (Date.now() - this._lastMockExamEditTime) : 999999;
+            if (timeSinceMock >= 5000 && (path === 'mockExams' || path === 'mock_exams')) {
+              const list = !data ? [] : (Array.isArray(data) ? data.filter(Boolean) : (typeof data === 'object' ? Object.values(data).filter(Boolean) : []));
+              localStorage.setItem(STORAGE_KEYS.MOCK_EXAMS, JSON.stringify(list));
+              window.dispatchEvent(new CustomEvent('mock-exams-updated', { detail: list }));
+              window.dispatchEvent(new CustomEvent('cloud-sync-done', { detail: { mockExams: list } }));
+            } else if (path !== 'mockExams' && path !== 'mock_exams') {
+              this.syncFromCloud();
+            }
+          } else if (path.startsWith('gateCheckouts')) {
+            if (path === 'gateCheckouts') {
+              localStorage.setItem(STORAGE_KEYS.LEAVE_CHECKOUT, JSON.stringify(data && typeof data === 'object' ? data : {}));
+              window.dispatchEvent(new CustomEvent('cloud-sync-done', { detail: { gateCheckouts: data || {} } }));
+            } else {
+              this.syncFromCloud();
+            }
           } else if (path.startsWith('penaltiesCleared')) {
             if (data !== undefined) {
               try {
@@ -4078,6 +4087,7 @@ class DataStore {
       list.unshift(record);
     }
 
+    this._lastTestEditTime = Date.now();
     localStorage.setItem(STORAGE_KEYS.TEST_RESULTS, JSON.stringify(list));
     if (this.isCloudEnabled()) {
       this.syncToCloud('kurs_data/testResults', list);
@@ -4086,6 +4096,7 @@ class DataStore {
   }
 
   deleteTestResult(id) {
+    this._lastTestEditTime = Date.now();
     let list = this.getTestResults().filter(t => t.id !== id);
     localStorage.setItem(STORAGE_KEYS.TEST_RESULTS, JSON.stringify(list));
     if (this.isCloudEnabled()) {
@@ -4149,6 +4160,7 @@ class DataStore {
       list.unshift(record);
     }
 
+    this._lastMockExamEditTime = Date.now();
     localStorage.setItem(STORAGE_KEYS.MOCK_EXAMS, JSON.stringify(list));
     if (this.isCloudEnabled()) {
       this.syncToCloud('kurs_data/mockExams', list);
@@ -4158,6 +4170,7 @@ class DataStore {
   }
 
   deleteMockExam(id) {
+    this._lastMockExamEditTime = Date.now();
     let list = this.getMockExams().filter(e => e.id !== id);
     localStorage.setItem(STORAGE_KEYS.MOCK_EXAMS, JSON.stringify(list));
     if (this.isCloudEnabled()) {
@@ -5191,10 +5204,12 @@ class DataStore {
         createdAt: new Date().toISOString()
       };
       all.push(rec);
+      this._lastBonusEditTime = Date.now();
       localStorage.setItem(STORAGE_KEYS.BONUS_POINTS, JSON.stringify(all));
       if (this.isCloudEnabled()) {
         this.syncToCloud('kurs_data/bonusPoints', all);
       }
+      window.dispatchEvent(new CustomEvent('bonus-points-updated', { detail: all }));
       return rec;
     } catch (e) {
       console.error('addBonusPoint error:', e);
@@ -5206,10 +5221,12 @@ class DataStore {
     try {
       let all = this.getAllBonusPoints();
       all = all.filter(b => b.id !== id);
+      this._lastBonusEditTime = Date.now();
       localStorage.setItem(STORAGE_KEYS.BONUS_POINTS, JSON.stringify(all));
       if (this.isCloudEnabled()) {
         this.syncToCloud('kurs_data/bonusPoints', all);
       }
+      window.dispatchEvent(new CustomEvent('bonus-points-updated', { detail: all }));
       return true;
     } catch (e) {
       console.error('deleteBonusPoint error:', e);
